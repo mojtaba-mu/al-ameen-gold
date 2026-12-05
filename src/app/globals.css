@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-arabic), "Segoe UI", Tahoma, sans-serif;
+  --color-gold-50: #fbf7eb;
+  --color-gold-100: #f4e8c4;
+  --color-gold-200: #e9d28c;
+  --color-gold-500: #b8860b;
+  --color-gold-600: #9a6f08;
+  --color-gold-700: #7c5807;
+}
+
+/* Native Modal Dialog best practices (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: 0;
+  border: 1px solid #e6dfd1;
+  border-radius: 1rem;
+  background: #ffffff;
+  color: #1e242b;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+  max-width: min(94vw, 36rem);
+  width: 100%;
+  max-height: 90dvh;
+  overflow: auto;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(3px);
+}
+
+/* Responsive Data Table with Container Queries (Modern Web Guidance) */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(560px, 72dvh);
+  container-type: inline-size;
+  border-radius: 0.875rem;
+  border: 1px solid #e8e2d5;
+  background: #ffffff;
+}
+
+.responsive-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.925rem;
+}
+
+.responsive-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: #f6f2e8;
+}
+
+.responsive-table th {
+  padding: 0.85rem 1rem;
+  text-align: right;
+  font-weight: 600;
+  color: #4b5563;
+  border-bottom: 1px solid #e8e2d5;
+  white-space: nowrap;
+}
+
+.responsive-table td {
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid #f1ece2;
+  color: #1e242b;
+  vertical-align: middle;
+}
+
+.responsive-table tbody tr:hover {
+  background: #fcfaf5;
+}
+
+@container (width < 640px) {
+  .responsive-table,
+  .responsive-table thead,
+  .responsive-table tbody,
+  .responsive-table tr,
+  .responsive-table th,
+  .responsive-table td {
+    display: block;
+  }
+
+  .responsive-table thead {
+    display: none;
+  }
+
+  .responsive-table tr {
+    margin: 0.75rem;
+    padding: 0.75rem;
+    border: 1px solid #e8e2d5;
+    border-radius: 0.75rem;
+    background: #ffffff;
+  }
+
+  .responsive-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.45rem 0.25rem;
+    border-bottom: 1px dashed #f1ece2;
+    text-align: left;
+  }
+
+  .responsive-table td:last-child {
+    border-bottom: none;
+  }
+
+  .responsive-table td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    color: #64748b;
+    font-size: 0.82rem;
+    text-align: right;
+    flex-shrink: 0;
+  }
+}
+
+/* Smooth subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #f5f1e8;
+}
+::-webkit-scrollbar-thumb {
+  background: #d5cbb8;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #b8860b;
+}

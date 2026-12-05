@@ -1,0 +1,144 @@
+export type UserRole = 'super_admin' | 'shop_admin' | 'employee';
+
+export interface UserPermissions {
+  sales: boolean;
+  scrap: boolean;
+  merchandise: boolean;
+  expenses: boolean;
+  vaults: boolean;
+  delete_invoices: boolean;
+  manage_users: boolean;
+}
+
+export interface Shop {
+  id: string;
+  name: string;
+  owner_name: string;
+  phone: string;
+  address: string;
+  currency: 'IQD';
+  status: 'active' | 'suspended';
+  cash_balance: number; // بالدينار العراقي
+  gold_balance: number; // بالغرام
+  created_at: string;
+}
+
+export interface UserProfile {
+  id: string;
+  shop_id: string | null;
+  full_name: string;
+  username: string;
+  email: string;
+  phone: string;
+  role: UserRole;
+  permissions: UserPermissions;
+  is_active: boolean;
+  created_at: string;
+  // Used only in local demo mode for password checks
+  password?: string;
+}
+
+export interface ExpenseCategory {
+  id: string;
+  shop_id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface SalesInvoice {
+  id: string;
+  shop_id: string;
+  created_by: string | null;
+  created_by_name: string;
+  invoice_date: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_address: string;
+  notes: string;
+  weight: number;
+  gram_price: number;
+  labor_price: number;
+  total_amount: number; // weight * gram_price * labor_price
+  created_at: string;
+}
+
+export type ScrapOperationType = 'sell' | 'buy';
+
+export interface ScrapInvoice {
+  id: string;
+  shop_id: string;
+  created_by: string | null;
+  created_by_name: string;
+  operation_type: ScrapOperationType;
+  party_name: string;
+  invoice_date: string;
+  notes: string;
+  weight: number;
+  gram_price: number;
+  total_amount: number; // weight * gram_price
+  created_at: string;
+}
+
+export interface MerchandiseInvoice {
+  id: string;
+  shop_id: string;
+  created_by: string | null;
+  created_by_name: string;
+  supplier_name: string;
+  invoice_date: string;
+  notes: string;
+  weight: number;
+  labor_price: number;
+  total_amount: number; // weight * labor_price
+  created_at: string;
+}
+
+export interface Expense {
+  id: string;
+  shop_id: string;
+  created_by: string | null;
+  created_by_name: string;
+  category_id: string | null;
+  category_name: string;
+  amount: number;
+  notes: string;
+  expense_date: string;
+  created_at: string;
+}
+
+export type VaultType = 'cash' | 'gold';
+export type VaultDirection = 'in' | 'out';
+export type VaultSourceType =
+  | 'sale'
+  | 'scrap_sell'
+  | 'scrap_buy'
+  | 'merchandise'
+  | 'expense'
+  | 'manual_adjust'
+  | 'reversal';
+
+export interface VaultTransaction {
+  id: string;
+  shop_id: string;
+  vault_type: VaultType;
+  direction: VaultDirection;
+  amount: number;
+  balance_after: number;
+  source_type: VaultSourceType;
+  source_id: string | null;
+  party_name: string;
+  notes: string;
+  tx_date: string;
+  created_by_name: string;
+  created_at: string;
+}
+
+export type ActiveSection =
+  | 'dashboard'
+  | 'sales'
+  | 'scrap'
+  | 'merchandise'
+  | 'expenses'
+  | 'vaults'
+  | 'users'
+  | 'super_admin';

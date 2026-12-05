@@ -1,0 +1,232 @@
+-- ============================================================================
+-- منصة الأمين لإدارة محلات الذهب - مخطط قاعدة البيانات السحابية (Supabase / PostgreSQL)
+-- ============================================================================
+-- قم بنسخ هذا الملف وتشغيله داخل SQL Editor في مشروعك المجاني على Supabase.
+
+create extension if not exists pgcrypto;
+
+-- 1. جدول المحلات (المشتركين في المنصة)
+create table if not exists public.shops (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  owner_name text not null,
+  phone text default '',
+  address text default '',
+  currency text not null default 'IQD',
+  status text not null default 'active' check (status in ('active', 'suspended')),
+  cash_balance numeric(18, 2) not null default 0,
+  gold_balance numeric(14, 3) not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- 2. جدول المستخدمين والصلاحيات (مرتبط بـ Supabase Auth)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  shop_id uuid references public.shops(id) on delete cascade,
+  full_name text not null,
+  username text unique not null,
+  email text not null,
+  phone text default '',
+  role text not null check (role in ('super_admin', 'shop_admin', 'employee')),
+  permissions jsonb not null default '{
+    "sales": true,
+    "scrap": true,
+    "merchandise": true,
+    "expenses": true,
+    "vaults": true,
+    "delete_invoices": false,
+    "manage_users": false
+  }'::jsonb,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- 3. أنواع المصاريف (قابلة للإضافة من قبل المستخدم)
+create table if not exists public.expense_categories (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  name text not null,
+  created_at timestamptz not null default now(),
+  unique(shop_id, name)
+);
+
+-- 4. فواتير البيع
+create table if not exists public.sales_invoices (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_by_name text default '',
+  invoice_date timestamptz not null default now(),
+  customer_name text not null,
+  customer_phone text default '',
+  customer_address text default '',
+  notes text default '',
+  weight numeric(14, 3) not null,
+  gram_price numeric(18, 2) not null,
+  labor_price numeric(18, 2) not null,
+  total_amount numeric(18, 2) not null,
+  created_at timestamptz not null default now()
+);
+
+-- 5. فواتير الكسر (بيع أو شراء)
+create table if not exists public.scrap_invoices (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_by_name text default '',
+  operation_type text not null check (operation_type in ('sell', 'buy')),
+  party_name text not null,
+  invoice_date timestamptz not null default now(),
+  notes text default '',
+  weight numeric(14, 3) not null,
+  gram_price numeric(18, 2) not null,
+  total_amount numeric(18, 2) not null,
+  created_at timestamptz not null default now()
+);
+
+-- 6. فواتير البضاعة (الأجور فقط)
+create table if not exists public.merchandise_invoices (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_by_name text default '',
+  supplier_name text not null,
+  invoice_date timestamptz not null default now(),
+  notes text default '',
+  weight numeric(14, 3) not null,
+  labor_price numeric(18, 2) not null,
+  total_amount numeric(18, 2) not null,
+  created_at timestamptz not null default now()
+);
+
+-- 7. المصاريف
+create table if not exists public.expenses (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_by_name text default '',
+  category_id uuid references public.expense_categories(id) on delete set null,
+  category_name text not null,
+  amount numeric(18, 2) not null,
+  notes text default '',
+  expense_date timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
+-- 8. سجل حركات الصناديق (صندوق الكاش + صندوق الوزن)
+create table if not exists public.vault_transactions (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  vault_type text not null check (vault_type in ('cash', 'gold')),
+  direction text not null check (direction in ('in', 'out')),
+  amount numeric(18, 3) not null,
+  balance_after numeric(18, 3) not null,
+  source_type text not null check (
+    source_type in ('sale', 'scrap_sell', 'scrap_buy', 'merchandise', 'expense', 'manual_adjust', 'reversal')
+  ),
+  source_id uuid,
+  party_name text not null,
+  notes text default '',
+  tx_date timestamptz not null default now(),
+  created_by_name text default '',
+  created_at timestamptz not null default now()
+);
+
+-- فهارس للأداء العالي
+create index if not exists idx_profiles_shop on public.profiles(shop_id);
+create index if not exists idx_sales_shop_date on public.sales_invoices(shop_id, invoice_date desc);
+create index if not exists idx_scrap_shop_date on public.scrap_invoices(shop_id, invoice_date desc);
+create index if not exists idx_merchandise_shop_date on public.merchandise_invoices(shop_id, invoice_date desc);
+create index if not exists idx_expenses_shop_date on public.expenses(shop_id, expense_date desc);
+create index if not exists idx_vault_tx_shop_type on public.vault_transactions(shop_id, vault_type, tx_date desc);
+
+-- ============================================================================
+-- دوال مساعدة لأمان الصفوف (Row Level Security - RLS)
+-- ============================================================================
+
+create or replace function public.current_user_shop_id()
+returns uuid
+language sql
+stable
+security definer
+as $$
+  select shop_id from public.profiles where id = auth.uid() limit 1;
+$$;
+
+create or replace function public.is_super_admin()
+returns boolean
+language sql
+stable
+security definer
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'super_admin' and is_active = true
+  );
+$$;
+
+alter table public.shops enable row level security;
+alter table public.profiles enable row level security;
+alter table public.expense_categories enable row level security;
+alter table public.sales_invoices enable row level security;
+alter table public.scrap_invoices enable row level security;
+alter table public.merchandise_invoices enable row level security;
+alter table public.expenses enable row level security;
+alter table public.vault_transactions enable row level security;
+
+-- سياسات جدول المحلات
+create policy "shops_select_own_or_super" on public.shops
+  for select using (public.is_super_admin() or id = public.current_user_shop_id());
+
+create policy "shops_update_own_or_super" on public.shops
+  for update using (public.is_super_admin() or id = public.current_user_shop_id());
+
+create policy "shops_insert_authenticated" on public.shops
+  for insert with check (auth.uid() is not null);
+
+-- سياسات جدول المستخدمين
+create policy "profiles_select_same_shop_or_super" on public.profiles
+  for select using (
+    public.is_super_admin()
+    or id = auth.uid()
+    or shop_id = public.current_user_shop_id()
+  );
+
+create policy "profiles_insert_self_or_admin" on public.profiles
+  for insert with check (
+    id = auth.uid()
+    or public.is_super_admin()
+    or shop_id = public.current_user_shop_id()
+  );
+
+create policy "profiles_update_same_shop_or_super" on public.profiles
+  for update using (
+    public.is_super_admin()
+    or id = auth.uid()
+    or shop_id = public.current_user_shop_id()
+  );
+
+-- سياسات الجداول التشغيلية للمحل (معزولة حسب shop_id)
+create policy "expense_categories_shop_isolation" on public.expense_categories
+  for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
+  with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
+
+create policy "sales_invoices_shop_isolation" on public.sales_invoices
+  for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
+  with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
+
+create policy "scrap_invoices_shop_isolation" on public.scrap_invoices
+  for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
+  with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
+
+create policy "merchandise_invoices_shop_isolation" on public.merchandise_invoices
+  for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
+  with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
+
+create policy "expenses_shop_isolation" on public.expenses
+  for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
+  with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
+
+create policy "vault_transactions_shop_isolation" on public.vault_transactions
+  for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
+  with check (public.is_super_admin() or shop_id = public.current_user_shop_id());

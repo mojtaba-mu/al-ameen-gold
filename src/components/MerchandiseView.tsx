@@ -1,0 +1,328 @@
+'use client';
+
+import React, { useState } from 'react';
+import { Package, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  createMerchandiseInvoice,
+  deleteMerchandiseInvoice,
+} from '@/lib/data-service';
+import {
+  formatDateTime,
+  formatGrams,
+  formatIQD,
+  getNowDateTimeLocal,
+} from '@/lib/format';
+import { MerchandiseInvoice, UserProfile } from '@/types';
+import { ModalDialog } from './ui/ModalDialog';
+
+interface MerchandiseViewProps {
+  user: UserProfile;
+  invoices: MerchandiseInvoice[];
+  onRefresh: () => Promise<void>;
+}
+
+export function MerchandiseView({
+  user,
+  invoices,
+  onRefresh,
+}: MerchandiseViewProps) {
+  const [openModal, setOpenModal] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<MerchandiseInvoice | null>(null);
+  const [search, setSearch] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const [supplierName, setSupplierName] = useState('');
+  const [invoiceDate, setInvoiceDate] = useState(getNowDateTimeLocal());
+  const [weight, setWeight] = useState('');
+  const [laborPrice, setLaborPrice] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const w = Number(weight) || 0;
+  const l = Number(laborPrice) || 0;
+  const previewTotal = w * l;
+  const canDelete = user.role === 'shop_admin' || user.permissions.delete_invoices;
+
+  const openNew = () => {
+    setSupplierName('');
+    setInvoiceDate(getNowDateTimeLocal());
+    setWeight('');
+    setLaborPrice('');
+    setNotes('');
+    setOpenModal(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (w <= 0 || l <= 0) return;
+    setSaving(true);
+    await createMerchandiseInvoice(user, {
+      supplierName: supplierName.trim() || 'بضاعة جديدة',
+      invoiceDate: new Date(invoiceDate).toISOString(),
+      notes,
+      weight: w,
+      laborPrice: l,
+    });
+    setSaving(false);
+    setOpenModal(false);
+    await onRefresh();
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    await deleteMerchandiseInvoice(user, deleteTarget);
+    setSaving(false);
+    setDeleteTarget(null);
+    await onRefresh();
+  };
+
+  const filtered = invoices.filter(
+    (inv) =>
+      inv.supplier_name.toLowerCase().includes(search.toLowerCase()) ||
+      inv.notes.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-[#1E242B]">فواتير البضاعة (الأجور)</h2>
+          <p className="mt-1 text-sm text-[#64748B]">
+            حساب مبلغ الأجور (الوزن × سعر الأجور) — يُخصم من صندوق الكاش فقط دون التأثير على صندوق الذهب.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={openNew}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#9A6F08] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#7C5807]"
+        >
+          <Plus className="h-4 w-4" />
+          فاتورة بضاعة جديدة
+        </button>
+      </div>
+
+      <div className="relative max-w-md">
+        <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="ابحث باسم المورد أو الملاحظات..."
+          className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
+        />
+      </div>
+
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="جدول فواتير البضاعة"
+        className="table-wrapper"
+      >
+        <table className="responsive-table">
+          <thead>
+            <tr>
+              <th>التاريخ</th>
+              <th>الاسم / المورد</th>
+              <th>الوزن (للحساب فقط)</th>
+              <th>سعر الأجور</th>
+              <th>المبلغ المخصوم من الكاش</th>
+              <th>ملاحظات</th>
+              {canDelete && <th>حذف</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.length === 0 ? (
+              <tr>
+                <td colSpan={canDelete ? 7 : 6} className="py-12 text-center text-[#64748B]">
+                  <Package className="mx-auto mb-2 h-8 w-8 opacity-30" />
+                  لا توجد فواتير بضاعة مسجلة حتى الآن.
+                </td>
+              </tr>
+            ) : (
+              filtered.map((inv) => (
+                <tr key={inv.id}>
+                  <td data-label="التاريخ" className="text-xs text-[#64748B]">
+                    {formatDateTime(inv.invoice_date)}
+                  </td>
+                  <td data-label="الاسم / المورد" className="font-semibold text-[#1E242B]">
+                    {inv.supplier_name}
+                  </td>
+                  <td data-label="الوزن" className="text-[#64748B]">
+                    {formatGrams(inv.weight)}
+                  </td>
+                  <td data-label="سعر الأجور">{formatIQD(inv.labor_price)}</td>
+                  <td data-label="المبلغ المخصوم" className="font-bold text-red-700">
+                    -{formatIQD(inv.total_amount)}
+                  </td>
+                  <td data-label="ملاحظات" className="max-w-[200px] text-xs text-[#475569]">
+                    {inv.notes || '—'}
+                  </td>
+                  {canDelete && (
+                    <td data-label="حذف">
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(inv)}
+                        aria-label="حذف الفاتورة"
+                        className="rounded-lg p-1.5 text-red-600 transition hover:bg-red-50"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Create Merchandise Modal */}
+      <ModalDialog
+        open={openModal}
+        onClose={() => setOpenModal(false)}
+        title="إنشاء فاتورة بضاعة (أجور)"
+        subtitle="الوزن يُستخدم لحساب الأجور فقط ولا يُخصم من صندوق الوزن."
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                الاسم / المورد
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={supplierName}
+                onChange={(e) => setSupplierName(e.target.value)}
+                placeholder="اسم الورشة أو المورد"
+                className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                التاريخ
+              </label>
+              <input
+                type="datetime-local"
+                required
+                value={invoiceDate}
+                onChange={(e) => setInvoiceDate(e.target.value)}
+                className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 rounded-2xl border border-[#EAE2D3] bg-[#FAF7F0] p-3.5 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                الوزن بالغرام (لحساب الأجور) *
+              </label>
+              <input
+                type="number"
+                required
+                min="0.001"
+                step="any"
+                value={weight}
+                onChange={(e) => setWeight(e.target.value)}
+                placeholder="0.00"
+                className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                سعر الأجور للغرام (د.ع) *
+              </label>
+              <input
+                type="number"
+                required
+                min="0.01"
+                step="any"
+                value={laborPrice}
+                onChange={(e) => setLaborPrice(e.target.value)}
+                placeholder="0"
+                className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            <div className="flex items-center justify-between font-bold">
+              <span>مبلغ الأجور (يُخصم من الكاش فقط):</span>
+              <span className="text-lg text-red-700">-{formatIQD(previewTotal)}</span>
+            </div>
+            <p className="mt-1 text-xs opacity-80">
+              صندوق الوزن لن يتأثر بهذه الفاتورة.
+            </p>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#334155]">
+              ملاحظات
+            </label>
+            <textarea
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="تفاصيل البضاعة..."
+              className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setOpenModal(false)}
+              className="rounded-xl border border-[#DDD5C7] px-4 py-2 text-sm font-medium text-[#475569] hover:bg-[#F6F2E8]"
+            >
+              إلغاء
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-60"
+            >
+              {saving ? 'جاري الحفظ...' : 'حفظ فاتورة البضاعة'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Delete Confirmation */}
+      <ModalDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="تأكيد حذف فاتورة البضاعة"
+        subtitle="سيتم استرجاع مبلغ الأجور المخصوم إلى صندوق الكاش تلقائياً."
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[#475569]">
+            هل أنت متأكد من حذف فاتورة البضاعة ({deleteTarget?.supplier_name}) بمبلغ{' '}
+            <strong className="text-red-700">
+              {deleteTarget ? formatIQD(deleteTarget.total_amount) : ''}
+            </strong>
+            ؟
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setDeleteTarget(null)}
+              className="rounded-xl border border-[#DDD5C7] px-4 py-2 text-sm font-medium text-[#475569] hover:bg-[#F6F2E8]"
+            >
+              تراجع
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleConfirmDelete}
+              className="rounded-xl bg-red-600 px-5 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+            >
+              {saving ? 'جاري الحذف...' : 'نعم، احذف الفاتورة'}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
+    </div>
+  );
+}

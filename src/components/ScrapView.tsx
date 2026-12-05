@@ -1,0 +1,369 @@
+'use client';
+
+import React, { useState } from 'react';
+import { ArrowDownLeft, ArrowUpRight, Plus, Scale, Search, Trash2 } from 'lucide-react';
+import { createScrapInvoice, deleteScrapInvoice } from '@/lib/data-service';
+import {
+  formatDateTime,
+  formatGrams,
+  formatIQD,
+  getNowDateTimeLocal,
+} from '@/lib/format';
+import { ScrapInvoice, ScrapOperationType, UserProfile } from '@/types';
+import { ModalDialog } from './ui/ModalDialog';
+
+interface ScrapViewProps {
+  user: UserProfile;
+  invoices: ScrapInvoice[];
+  onRefresh: () => Promise<void>;
+}
+
+export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
+  const [openModal, setOpenModal] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ScrapInvoice | null>(null);
+  const [search, setSearch] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Form fields
+  const [operationType, setOperationType] = useState<ScrapOperationType>('sell');
+  const [partyName, setPartyName] = useState('');
+  const [invoiceDate, setInvoiceDate] = useState(getNowDateTimeLocal());
+  const [notes, setNotes] = useState('');
+  const [weight, setWeight] = useState('');
+  const [gramPrice, setGramPrice] = useState('');
+
+  const w = Number(weight) || 0;
+  const g = Number(gramPrice) || 0;
+  const previewTotal = w * g;
+  const canDelete = user.role === 'shop_admin' || user.permissions.delete_invoices;
+
+  const openNew = () => {
+    setOperationType('sell');
+    setPartyName('');
+    setInvoiceDate(getNowDateTimeLocal());
+    setNotes('');
+    setWeight('');
+    setGramPrice('');
+    setOpenModal(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!partyName.trim() || w <= 0 || g <= 0) return;
+    setSaving(true);
+    await createScrapInvoice(user, {
+      operationType,
+      partyName,
+      invoiceDate: new Date(invoiceDate).toISOString(),
+      notes,
+      weight: w,
+      gramPrice: g,
+    });
+    setSaving(false);
+    setOpenModal(false);
+    await onRefresh();
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setSaving(true);
+    await deleteScrapInvoice(user, deleteTarget);
+    setSaving(false);
+    setDeleteTarget(null);
+    await onRefresh();
+  };
+
+  const filtered = invoices.filter(
+    (inv) =>
+      inv.party_name.toLowerCase().includes(search.toLowerCase()) ||
+      inv.notes.toLowerCase().includes(search.toLowerCase())
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-[#1E242B]">فواتير الكسر</h2>
+          <p className="mt-1 text-sm text-[#64748B]">
+            بيع الكسر لصايغ (يزداد الكاش ويقل الوزن) أو شراء الكسر من صايغ (يقل الكاش ويزداد الوزن).
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={openNew}
+          className="inline-flex items-center gap-2 rounded-xl bg-[#9A6F08] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#7C5807]"
+        >
+          <Plus className="h-4 w-4" />
+          فاتورة كسر جديدة
+        </button>
+      </div>
+
+      <div className="relative max-w-md">
+        <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="ابحث بالاسم أو الملاحظات..."
+          className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
+        />
+      </div>
+
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="جدول فواتير الكسر"
+        className="table-wrapper"
+      >
+        <table className="responsive-table">
+          <thead>
+            <tr>
+              <th>النوع</th>
+              <th>الاسم</th>
+              <th>التاريخ</th>
+              <th>الوزن (غرام)</th>
+              <th>سعر الغرام</th>
+              <th>المبلغ الإجمالي</th>
+              <th>ملاحظات</th>
+              {canDelete && <th>حذف</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.length === 0 ? (
+              <tr>
+                <td colSpan={canDelete ? 8 : 7} className="py-12 text-center text-[#64748B]">
+                  <Scale className="mx-auto mb-2 h-8 w-8 opacity-30" />
+                  لا توجد فواتير كسر مسجلة حتى الآن.
+                </td>
+              </tr>
+            ) : (
+              filtered.map((inv) => {
+                const isSell = inv.operation_type === 'sell';
+                return (
+                  <tr key={inv.id}>
+                    <td data-label="النوع">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                          isSell
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-sky-50 text-sky-700'
+                        }`}
+                      >
+                        {isSell ? (
+                          <ArrowDownLeft className="h-3.5 w-3.5" />
+                        ) : (
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        )}
+                        {isSell ? 'بيع كسر' : 'شراء كسر'}
+                      </span>
+                    </td>
+                    <td data-label="الاسم" className="font-semibold text-[#1E242B]">
+                      {inv.party_name}
+                    </td>
+                    <td data-label="التاريخ" className="text-xs text-[#64748B]">
+                      {formatDateTime(inv.invoice_date)}
+                    </td>
+                    <td data-label="الوزن" className="font-semibold text-[#9A6F08]">
+                      {formatGrams(inv.weight)}
+                    </td>
+                    <td data-label="سعر الغرام">{formatIQD(inv.gram_price)}</td>
+                    <td
+                      data-label="المبلغ الإجمالي"
+                      className={`font-bold ${isSell ? 'text-emerald-700' : 'text-red-700'}`}
+                    >
+                      {formatIQD(inv.total_amount)}
+                    </td>
+                    <td data-label="ملاحظات" className="max-w-[180px] text-xs text-[#475569]">
+                      {inv.notes || '—'}
+                    </td>
+                    {canDelete && (
+                      <td data-label="حذف">
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(inv)}
+                          aria-label="حذف الفاتورة"
+                          className="rounded-lg p-1.5 text-red-600 transition hover:bg-red-50"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Create Scrap Modal */}
+      <ModalDialog
+        open={openModal}
+        onClose={() => setOpenModal(false)}
+        title="إنشاء فاتورة كسر"
+        subtitle="اختر نوع العملية (بيع أو شراء) وسيتحدث صندوق الكاش وصندوق الوزن تلقائياً."
+      >
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* First Field: Dropdown for Sell or Buy */}
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
+              نوع فاتورة الكسر *
+            </label>
+            <select
+              autoFocus
+              value={operationType}
+              onChange={(e) => setOperationType(e.target.value as ScrapOperationType)}
+              className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 text-sm font-medium outline-none focus:border-[#B8860B]"
+            >
+              <option value="sell">بيع ذهب لصايغ (يزداد الكاش ويقل الوزن)</option>
+              <option value="buy">شراء ذهب من صايغ (يقل الكاش ويزداد الوزن)</option>
+            </select>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                الاسم *
+              </label>
+              <input
+                type="text"
+                required
+                value={partyName}
+                onChange={(e) => setPartyName(e.target.value)}
+                placeholder="اسم الصايغ أو الشخص"
+                className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                التاريخ
+              </label>
+              <input
+                type="datetime-local"
+                required
+                value={invoiceDate}
+                onChange={(e) => setInvoiceDate(e.target.value)}
+                className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-3 rounded-2xl border border-[#EAE2D3] bg-[#FAF7F0] p-3.5 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                الوزن بالغرام *
+              </label>
+              <input
+                type="number"
+                required
+                min="0.001"
+                step="any"
+                value={weight}
+                onChange={(e) => setWeight(e.target.value)}
+                placeholder="0.00"
+                className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#334155]">
+                سعر الغرام (د.ع) *
+              </label>
+              <input
+                type="number"
+                required
+                min="0.01"
+                step="any"
+                value={gramPrice}
+                onChange={(e) => setGramPrice(e.target.value)}
+                placeholder="0"
+                className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
+              />
+            </div>
+          </div>
+
+          <div
+            className={`rounded-xl border px-4 py-3 text-sm ${
+              operationType === 'sell'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-sky-200 bg-sky-50 text-sky-900'
+            }`}
+          >
+            <div className="flex items-center justify-between font-bold">
+              <span>إجمالي المبلغ:</span>
+              <span className="text-lg">{formatIQD(previewTotal)}</span>
+            </div>
+            <p className="mt-1 text-xs opacity-85">
+              {operationType === 'sell'
+                ? `الأثر: +${formatIQD(previewTotal)} في الكاش | -${formatGrams(w)} من الوزن`
+                : `الأثر: -${formatIQD(previewTotal)} من الكاش | +${formatGrams(w)} في الوزن`}
+            </p>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#334155]">
+              ملاحظات
+            </label>
+            <textarea
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="ملاحظات عن فاتورة الكسر..."
+              className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setOpenModal(false)}
+              className="rounded-xl border border-[#DDD5C7] px-4 py-2 text-sm font-medium text-[#475569] hover:bg-[#F6F2E8]"
+            >
+              إلغاء
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-60"
+            >
+              {saving ? 'جاري الحفظ...' : 'حفظ فاتورة الكسر'}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Delete Confirmation */}
+      <ModalDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="تأكيد حذف فاتورة الكسر"
+        subtitle="سيتم عكس حركة الكاش وحركة الوزن تلقائياً في الصناديق."
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[#475569]">
+            هل أنت متأكد من حذف فاتورة الكسر الخاصة بـ{' '}
+            <strong className="text-[#1E242B]">{deleteTarget?.party_name}</strong>؟
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setDeleteTarget(null)}
+              className="rounded-xl border border-[#DDD5C7] px-4 py-2 text-sm font-medium text-[#475569] hover:bg-[#F6F2E8]"
+            >
+              تراجع
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleConfirmDelete}
+              className="rounded-xl bg-red-600 px-5 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+            >
+              {saving ? 'جاري الحذف...' : 'نعم، احذف الفاتورة'}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
+    </div>
+  );
+}

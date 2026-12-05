@@ -1,0 +1,1399 @@
+import {
+  Expense,
+  ExpenseCategory,
+  MerchandiseInvoice,
+  SalesInvoice,
+  ScrapInvoice,
+  ScrapOperationType,
+  Shop,
+  UserPermissions,
+  UserProfile,
+  VaultDirection,
+  VaultSourceType,
+  VaultTransaction,
+  VaultType,
+} from '@/types';
+import { getSupabaseClient, isSupabaseConfigured } from './supabase';
+
+const LOCAL_DB_KEY = 'alameen_gold_db_v1';
+const LOCAL_SESSION_KEY = 'alameen_gold_session_v1';
+
+interface LocalDatabase {
+  shops: Shop[];
+  profiles: UserProfile[];
+  expense_categories: ExpenseCategory[];
+  sales_invoices: SalesInvoice[];
+  scrap_invoices: ScrapInvoice[];
+  merchandise_invoices: MerchandiseInvoice[];
+  expenses: Expense[];
+  vault_transactions: VaultTransaction[];
+}
+
+export interface ShopBundle {
+  shop: Shop;
+  users: UserProfile[];
+  expenseCategories: ExpenseCategory[];
+  salesInvoices: SalesInvoice[];
+  scrapInvoices: ScrapInvoice[];
+  merchandiseInvoices: MerchandiseInvoice[];
+  expenses: Expense[];
+  vaultTransactions: VaultTransaction[];
+}
+
+export interface SuperAdminBundle {
+  shops: Shop[];
+  profiles: UserProfile[];
+  totalSalesCount: number;
+  totalScrapCount: number;
+  totalMerchandiseCount: number;
+  totalExpensesCount: number;
+}
+
+function uid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'id-' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36);
+}
+
+function createSeedDatabase(): LocalDatabase {
+  const now = new Date().toISOString();
+  const shop1Id = '11111111-1111-4111-8111-111111111111';
+  const shop2Id = '22222222-2222-4222-8222-222222222222';
+  const superAdminId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const shopAdminId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const employeeId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const catRentId = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1';
+  const catElecId = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2';
+  const catHospitalityId = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd3';
+  const catSalariesId = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd4';
+
+  return {
+    shops: [
+      {
+        id: shop1Id,
+        name: 'مجوهرات الأمين - الفرع الرئيسي',
+        owner_name: 'الحاج أبو محمد الأمين',
+        phone: '07701234567',
+        address: 'بغداد - الكاظمية - سوق الذهب',
+        currency: 'IQD',
+        status: 'active',
+        cash_balance: 50000000,
+        gold_balance: 1250.5,
+        created_at: now,
+      },
+      {
+        id: shop2Id,
+        name: 'مجوهرات النور للذهب',
+        owner_name: 'أحمد العراقي',
+        phone: '07809876543',
+        address: 'البصرة - العشار - سوق الصاغة',
+        currency: 'IQD',
+        status: 'active',
+        cash_balance: 28500000,
+        gold_balance: 840.25,
+        created_at: now,
+      },
+    ],
+    profiles: [
+      {
+        id: superAdminId,
+        shop_id: null,
+        full_name: 'المدير العام للمنصة (السوبر أدمن)',
+        username: 'superadmin',
+        email: 'superadmin@alameen.local',
+        phone: '07700000000',
+        role: 'super_admin',
+        permissions: {
+          sales: true,
+          scrap: true,
+          merchandise: true,
+          expenses: true,
+          vaults: true,
+          delete_invoices: true,
+          manage_users: true,
+        },
+        is_active: true,
+        created_at: now,
+        password: 'admin123',
+      },
+      {
+        id: shopAdminId,
+        shop_id: shop1Id,
+        full_name: 'محمد الأمين (مدير المحل)',
+        username: 'admin',
+        email: 'admin@alameen.local',
+        phone: '07701234567',
+        role: 'shop_admin',
+        permissions: {
+          sales: true,
+          scrap: true,
+          merchandise: true,
+          expenses: true,
+          vaults: true,
+          delete_invoices: true,
+          manage_users: true,
+        },
+        is_active: true,
+        created_at: now,
+        password: '123456',
+      },
+      {
+        id: employeeId,
+        shop_id: shop1Id,
+        full_name: 'علي حسين (موظف مبيعات)',
+        username: 'ali',
+        email: 'ali@alameen.local',
+        phone: '07712223344',
+        role: 'employee',
+        permissions: {
+          sales: true,
+          scrap: true,
+          merchandise: false,
+          expenses: true,
+          vaults: true,
+          delete_invoices: false,
+          manage_users: false,
+        },
+        is_active: true,
+        created_at: now,
+        password: '123456',
+      },
+    ],
+    expense_categories: [
+      { id: catRentId, shop_id: shop1Id, name: 'إيجار المحل', created_at: now },
+      { id: catElecId, shop_id: shop1Id, name: 'كهرباء ومولد', created_at: now },
+      { id: catHospitalityId, shop_id: shop1Id, name: 'ضيافة ومشروبات', created_at: now },
+      { id: catSalariesId, shop_id: shop1Id, name: 'رواتب موظفين', created_at: now },
+    ],
+    sales_invoices: [],
+    scrap_invoices: [],
+    merchandise_invoices: [],
+    expenses: [],
+    vault_transactions: [
+      {
+        id: uid(),
+        shop_id: shop1Id,
+        vault_type: 'cash',
+        direction: 'in',
+        amount: 50000000,
+        balance_after: 50000000,
+        source_type: 'manual_adjust',
+        source_id: null,
+        party_name: 'رصيد افتتاحي',
+        notes: 'تأسيس صندوق الكاش الافتتاحي للمحل',
+        tx_date: now,
+        created_by_name: 'محمد الأمين (مدير المحل)',
+        created_at: now,
+      },
+      {
+        id: uid(),
+        shop_id: shop1Id,
+        vault_type: 'gold',
+        direction: 'in',
+        amount: 1250.5,
+        balance_after: 1250.5,
+        source_type: 'manual_adjust',
+        source_id: null,
+        party_name: 'رصيد افتتاحي',
+        notes: 'تأسيس صندوق الوزن الافتتاحي للمحل',
+        tx_date: now,
+        created_by_name: 'محمد الأمين (مدير المحل)',
+        created_at: now,
+      },
+    ],
+  };
+}
+
+function readLocalDB(): LocalDatabase {
+  if (typeof window === 'undefined') return createSeedDatabase();
+  const raw = window.localStorage.getItem(LOCAL_DB_KEY);
+  if (!raw) {
+    const seed = createSeedDatabase();
+    window.localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(seed));
+    return seed;
+  }
+  try {
+    return JSON.parse(raw) as LocalDatabase;
+  } catch {
+    const seed = createSeedDatabase();
+    window.localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(seed));
+    return seed;
+  }
+}
+
+function writeLocalDB(db: LocalDatabase): void {
+  if (typeof window === 'undefined') return;
+  window.localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(db));
+}
+
+function round3(n: number): number {
+  return Math.round((n + Number.EPSILON) * 1000) / 1000;
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+// ============================================================================
+// Auth & Session
+// ============================================================================
+
+export async function getCurrentSession(): Promise<UserProfile | null> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data: authData } = await sb.auth.getUser();
+    if (!authData.user) return null;
+    const { data: profile } = await sb
+      .from('profiles')
+      .select('*')
+      .eq('id', authData.user.id)
+      .single();
+    if (!profile || !profile.is_active) return null;
+    return profile as UserProfile;
+  }
+
+  if (typeof window === 'undefined') return null;
+  const userId = window.localStorage.getItem(LOCAL_SESSION_KEY);
+  if (!userId) return null;
+  const db = readLocalDB();
+  const user = db.profiles.find((p) => p.id === userId && p.is_active);
+  return user || null;
+}
+
+export async function loginUser(
+  identifier: string,
+  password: string
+): Promise<{ user?: UserProfile; error?: string }> {
+  const cleanId = identifier.trim().toLowerCase();
+  if (!cleanId || !password) {
+    return { error: 'يرجى إدخال اسم المستخدم (أو البريد) وكلمة المرور.' };
+  }
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const emailToUse = cleanId.includes('@') ? cleanId : `${cleanId}@alameen.local`;
+    const { data, error } = await sb.auth.signInWithPassword({
+      email: emailToUse,
+      password,
+    });
+    if (error || !data.user) {
+      return { error: 'بيانات الدخول غير صحيحة. تأكد من اسم المستخدم وكلمة المرور.' };
+    }
+    const { data: profile, error: pErr } = await sb
+      .from('profiles')
+      .select('*')
+      .eq('id', data.user.id)
+      .single();
+    if (pErr || !profile) {
+      return { error: 'لم يتم العثور على ملف المستخدم في قاعدة البيانات.' };
+    }
+    if (!profile.is_active) {
+      await sb.auth.signOut();
+      return { error: 'تم إيقاف هذا الحساب. يرجى مراجعة مدير المحل.' };
+    }
+    if (profile.shop_id) {
+      const { data: shop } = await sb
+        .from('shops')
+        .select('status')
+        .eq('id', profile.shop_id)
+        .single();
+      if (shop && shop.status === 'suspended') {
+        await sb.auth.signOut();
+        return { error: 'اشتراك هذا المحل موقوف حالياً. يرجى التواصل مع إدارة منصة الأمين.' };
+      }
+    }
+    return { user: profile as UserProfile };
+  }
+
+  // Local mode
+  const db = readLocalDB();
+  const found = db.profiles.find(
+    (p) =>
+      (p.username.toLowerCase() === cleanId || p.email.toLowerCase() === cleanId) &&
+      p.password === password
+  );
+  if (!found) {
+    return { error: 'بيانات الدخول غير صحيحة. تأكد من اسم المستخدم وكلمة المرور.' };
+  }
+  if (!found.is_active) {
+    return { error: 'تم إيقاف هذا الحساب. يرجى مراجعة مدير المحل.' };
+  }
+  if (found.shop_id) {
+    const shop = db.shops.find((s) => s.id === found.shop_id);
+    if (shop && shop.status === 'suspended') {
+      return { error: 'اشتراك هذا المحل موقوف حالياً. يرجى التواصل مع إدارة منصة الأمين.' };
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(LOCAL_SESSION_KEY, found.id);
+  }
+  return { user: found };
+}
+
+export async function logoutUser(): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.auth.signOut();
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    window.localStorage.removeItem(LOCAL_SESSION_KEY);
+  }
+}
+
+export interface RegisterShopPayload {
+  shopName: string;
+  ownerName: string;
+  phone: string;
+  address: string;
+  username: string;
+  email: string;
+  password: string;
+  initialCash: number;
+  initialGold: number;
+}
+
+export async function registerNewShop(
+  payload: RegisterShopPayload
+): Promise<{ user?: UserProfile; error?: string }> {
+  const cleanUsername = payload.username.trim().toLowerCase();
+  const cleanEmail = (payload.email.trim() || `${cleanUsername}@alameen.local`).toLowerCase();
+  const now = new Date().toISOString();
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data: authData, error: authErr } = await sb.auth.signUp({
+      email: cleanEmail,
+      password: payload.password,
+    });
+    if (authErr || !authData.user) {
+      return { error: authErr?.message || 'تعذر إنشاء الحساب في Supabase.' };
+    }
+
+    const { data: shopData, error: shopErr } = await sb
+      .from('shops')
+      .insert({
+        name: payload.shopName.trim(),
+        owner_name: payload.ownerName.trim(),
+        phone: payload.phone.trim(),
+        address: payload.address.trim(),
+        currency: 'IQD',
+        status: 'active',
+        cash_balance: round2(payload.initialCash || 0),
+        gold_balance: round3(payload.initialGold || 0),
+      })
+      .select()
+      .single();
+
+    if (shopErr || !shopData) {
+      return { error: shopErr?.message || 'تعذر إنشاء بيانات المحل.' };
+    }
+
+    const fullPerms: UserPermissions = {
+      sales: true,
+      scrap: true,
+      merchandise: true,
+      expenses: true,
+      vaults: true,
+      delete_invoices: true,
+      manage_users: true,
+    };
+
+    const { data: profileData, error: profErr } = await sb
+      .from('profiles')
+      .insert({
+        id: authData.user.id,
+        shop_id: shopData.id,
+        full_name: payload.ownerName.trim(),
+        username: cleanUsername,
+        email: cleanEmail,
+        phone: payload.phone.trim(),
+        role: 'shop_admin',
+        permissions: fullPerms,
+        is_active: true,
+      })
+      .select()
+      .single();
+
+    if (profErr || !profileData) {
+      return { error: profErr?.message || 'تعذر حفظ ملف المدير.' };
+    }
+
+    // Default expense categories
+    await sb.from('expense_categories').insert([
+      { shop_id: shopData.id, name: 'إيجار المحل' },
+      { shop_id: shopData.id, name: 'كهرباء ومولد' },
+      { shop_id: shopData.id, name: 'ضيافة ومشروبات' },
+      { shop_id: shopData.id, name: 'رواتب موظفين' },
+    ]);
+
+    if (payload.initialCash > 0) {
+      await sb.from('vault_transactions').insert({
+        shop_id: shopData.id,
+        vault_type: 'cash',
+        direction: 'in',
+        amount: round2(payload.initialCash),
+        balance_after: round2(payload.initialCash),
+        source_type: 'manual_adjust',
+        party_name: 'رصيد افتتاحي',
+        notes: 'الرصيد الافتتاحي عند تسجيل المحل',
+        tx_date: now,
+        created_by_name: payload.ownerName.trim(),
+      });
+    }
+    if (payload.initialGold > 0) {
+      await sb.from('vault_transactions').insert({
+        shop_id: shopData.id,
+        vault_type: 'gold',
+        direction: 'in',
+        amount: round3(payload.initialGold),
+        balance_after: round3(payload.initialGold),
+        source_type: 'manual_adjust',
+        party_name: 'رصيد افتتاحي',
+        notes: 'الوزن الافتتاحي عند تسجيل المحل',
+        tx_date: now,
+        created_by_name: payload.ownerName.trim(),
+      });
+    }
+
+    return { user: profileData as UserProfile };
+  }
+
+  // Local mode
+  const db = readLocalDB();
+  if (
+    db.profiles.some(
+      (p) => p.username.toLowerCase() === cleanUsername || p.email.toLowerCase() === cleanEmail
+    )
+  ) {
+    return { error: 'اسم المستخدم أو البريد الإلكتروني مستخدم مسبقاً.' };
+  }
+
+  const shopId = uid();
+  const userId = uid();
+
+  const newShop: Shop = {
+    id: shopId,
+    name: payload.shopName.trim(),
+    owner_name: payload.ownerName.trim(),
+    phone: payload.phone.trim(),
+    address: payload.address.trim(),
+    currency: 'IQD',
+    status: 'active',
+    cash_balance: round2(payload.initialCash || 0),
+    gold_balance: round3(payload.initialGold || 0),
+    created_at: now,
+  };
+
+  const newProfile: UserProfile = {
+    id: userId,
+    shop_id: shopId,
+    full_name: payload.ownerName.trim(),
+    username: cleanUsername,
+    email: cleanEmail,
+    phone: payload.phone.trim(),
+    role: 'shop_admin',
+    permissions: {
+      sales: true,
+      scrap: true,
+      merchandise: true,
+      expenses: true,
+      vaults: true,
+      delete_invoices: true,
+      manage_users: true,
+    },
+    is_active: true,
+    created_at: now,
+    password: payload.password,
+  };
+
+  db.shops.unshift(newShop);
+  db.profiles.unshift(newProfile);
+
+  const defaultCats = ['إيجار المحل', 'كهرباء ومولد', 'ضيافة ومشروبات', 'رواتب موظفين'];
+  for (const name of defaultCats) {
+    db.expense_categories.push({ id: uid(), shop_id: shopId, name, created_at: now });
+  }
+
+  if (payload.initialCash > 0) {
+    db.vault_transactions.unshift({
+      id: uid(),
+      shop_id: shopId,
+      vault_type: 'cash',
+      direction: 'in',
+      amount: round2(payload.initialCash),
+      balance_after: round2(payload.initialCash),
+      source_type: 'manual_adjust',
+      source_id: null,
+      party_name: 'رصيد افتتاحي',
+      notes: 'الرصيد الافتتاحي عند تسجيل المحل',
+      tx_date: now,
+      created_by_name: payload.ownerName.trim(),
+      created_at: now,
+    });
+  }
+  if (payload.initialGold > 0) {
+    db.vault_transactions.unshift({
+      id: uid(),
+      shop_id: shopId,
+      vault_type: 'gold',
+      direction: 'in',
+      amount: round3(payload.initialGold),
+      balance_after: round3(payload.initialGold),
+      source_type: 'manual_adjust',
+      source_id: null,
+      party_name: 'رصيد افتتاحي',
+      notes: 'الوزن الافتتاحي عند تسجيل المحل',
+      tx_date: now,
+      created_by_name: payload.ownerName.trim(),
+      created_at: now,
+    });
+  }
+
+  writeLocalDB(db);
+  if (typeof window !== 'undefined') {
+    window.localStorage.setItem(LOCAL_SESSION_KEY, newProfile.id);
+  }
+  return { user: newProfile };
+}
+
+// ============================================================================
+// Data Fetching
+// ============================================================================
+
+export async function getShopBundle(shopId: string): Promise<ShopBundle | null> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const [shopRes, usersRes, catsRes, salesRes, scrapRes, merchRes, expRes, txRes] =
+      await Promise.all([
+        sb.from('shops').select('*').eq('id', shopId).single(),
+        sb.from('profiles').select('*').eq('shop_id', shopId).order('created_at', { ascending: false }),
+        sb.from('expense_categories').select('*').eq('shop_id', shopId).order('created_at', { ascending: true }),
+        sb.from('sales_invoices').select('*').eq('shop_id', shopId).order('invoice_date', { ascending: false }),
+        sb.from('scrap_invoices').select('*').eq('shop_id', shopId).order('invoice_date', { ascending: false }),
+        sb.from('merchandise_invoices').select('*').eq('shop_id', shopId).order('invoice_date', { ascending: false }),
+        sb.from('expenses').select('*').eq('shop_id', shopId).order('expense_date', { ascending: false }),
+        sb.from('vault_transactions').select('*').eq('shop_id', shopId).order('tx_date', { ascending: false }),
+      ]);
+
+    if (!shopRes.data) return null;
+    return {
+      shop: {
+        ...(shopRes.data as Shop),
+        cash_balance: Number(shopRes.data.cash_balance),
+        gold_balance: Number(shopRes.data.gold_balance),
+      },
+      users: (usersRes.data || []) as UserProfile[],
+      expenseCategories: (catsRes.data || []) as ExpenseCategory[],
+      salesInvoices: ((salesRes.data || []) as SalesInvoice[]).map((i) => ({
+        ...i,
+        weight: Number(i.weight),
+        gram_price: Number(i.gram_price),
+        labor_price: Number(i.labor_price),
+        total_amount: Number(i.total_amount),
+      })),
+      scrapInvoices: ((scrapRes.data || []) as ScrapInvoice[]).map((i) => ({
+        ...i,
+        weight: Number(i.weight),
+        gram_price: Number(i.gram_price),
+        total_amount: Number(i.total_amount),
+      })),
+      merchandiseInvoices: ((merchRes.data || []) as MerchandiseInvoice[]).map((i) => ({
+        ...i,
+        weight: Number(i.weight),
+        labor_price: Number(i.labor_price),
+        total_amount: Number(i.total_amount),
+      })),
+      expenses: ((expRes.data || []) as Expense[]).map((e) => ({
+        ...e,
+        amount: Number(e.amount),
+      })),
+      vaultTransactions: ((txRes.data || []) as VaultTransaction[]).map((t) => ({
+        ...t,
+        amount: Number(t.amount),
+        balance_after: Number(t.balance_after),
+      })),
+    };
+  }
+
+  const db = readLocalDB();
+  const shop = db.shops.find((s) => s.id === shopId);
+  if (!shop) return null;
+  return {
+    shop,
+    users: db.profiles.filter((p) => p.shop_id === shopId),
+    expenseCategories: db.expense_categories.filter((c) => c.shop_id === shopId),
+    salesInvoices: db.sales_invoices.filter((i) => i.shop_id === shopId),
+    scrapInvoices: db.scrap_invoices.filter((i) => i.shop_id === shopId),
+    merchandiseInvoices: db.merchandise_invoices.filter((i) => i.shop_id === shopId),
+    expenses: db.expenses.filter((e) => e.shop_id === shopId),
+    vaultTransactions: db.vault_transactions.filter((t) => t.shop_id === shopId),
+  };
+}
+
+export async function getSuperAdminBundle(): Promise<SuperAdminBundle> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const [shopsRes, profRes, salesRes, scrapRes, merchRes, expRes] = await Promise.all([
+      sb.from('shops').select('*').order('created_at', { ascending: false }),
+      sb.from('profiles').select('*').order('created_at', { ascending: false }),
+      sb.from('sales_invoices').select('id', { count: 'exact', head: true }),
+      sb.from('scrap_invoices').select('id', { count: 'exact', head: true }),
+      sb.from('merchandise_invoices').select('id', { count: 'exact', head: true }),
+      sb.from('expenses').select('id', { count: 'exact', head: true }),
+    ]);
+
+    return {
+      shops: ((shopsRes.data || []) as Shop[]).map((s) => ({
+        ...s,
+        cash_balance: Number(s.cash_balance),
+        gold_balance: Number(s.gold_balance),
+      })),
+      profiles: (profRes.data || []) as UserProfile[],
+      totalSalesCount: salesRes.count || 0,
+      totalScrapCount: scrapRes.count || 0,
+      totalMerchandiseCount: merchRes.count || 0,
+      totalExpensesCount: expRes.count || 0,
+    };
+  }
+
+  const db = readLocalDB();
+  return {
+    shops: db.shops,
+    profiles: db.profiles,
+    totalSalesCount: db.sales_invoices.length,
+    totalScrapCount: db.scrap_invoices.length,
+    totalMerchandiseCount: db.merchandise_invoices.length,
+    totalExpensesCount: db.expenses.length,
+  };
+}
+
+export async function toggleShopStatus(
+  shopId: string,
+  newStatus: 'active' | 'suspended'
+): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('shops').update({ status: newStatus }).eq('id', shopId);
+    return;
+  }
+  const db = readLocalDB();
+  const shop = db.shops.find((s) => s.id === shopId);
+  if (shop) {
+    shop.status = newStatus;
+    writeLocalDB(db);
+  }
+}
+
+// ============================================================================
+// Employee Management (Shop Admin)
+// ============================================================================
+
+export async function createEmployee(
+  shopId: string,
+  data: {
+    fullName: string;
+    username: string;
+    phone: string;
+    password: string;
+    permissions: UserPermissions;
+  }
+): Promise<{ error?: string }> {
+  const cleanUsername = data.username.trim().toLowerCase();
+  const email = `${cleanUsername}@alameen.local`;
+  const now = new Date().toISOString();
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    // Create auth user via signUp (note: in production with email confirm disabled on Supabase)
+    const { data: authRes, error: authErr } = await sb.auth.signUp({
+      email,
+      password: data.password,
+    });
+    if (authErr || !authRes.user) {
+      return { error: authErr?.message || 'تعذر إنشاء حساب الموظف.' };
+    }
+    const { error: profErr } = await sb.from('profiles').insert({
+      id: authRes.user.id,
+      shop_id: shopId,
+      full_name: data.fullName.trim(),
+      username: cleanUsername,
+      email,
+      phone: data.phone.trim(),
+      role: 'employee',
+      permissions: data.permissions,
+      is_active: true,
+    });
+    if (profErr) return { error: profErr.message };
+    return {};
+  }
+
+  const db = readLocalDB();
+  if (db.profiles.some((p) => p.username.toLowerCase() === cleanUsername)) {
+    return { error: 'اسم المستخدم هذا موجود مسبقاً، اختر اسماً آخر.' };
+  }
+  db.profiles.unshift({
+    id: uid(),
+    shop_id: shopId,
+    full_name: data.fullName.trim(),
+    username: cleanUsername,
+    email,
+    phone: data.phone.trim(),
+    role: 'employee',
+    permissions: data.permissions,
+    is_active: true,
+    created_at: now,
+    password: data.password,
+  });
+  writeLocalDB(db);
+  return {};
+}
+
+export async function updateEmployeePermissions(
+  userId: string,
+  permissions: UserPermissions,
+  isActive: boolean
+): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb
+      .from('profiles')
+      .update({ permissions, is_active: isActive })
+      .eq('id', userId);
+    return;
+  }
+  const db = readLocalDB();
+  const emp = db.profiles.find((p) => p.id === userId);
+  if (emp) {
+    emp.permissions = permissions;
+    emp.is_active = isActive;
+    writeLocalDB(db);
+  }
+}
+
+// ============================================================================
+// Vault Helper (Updates balances & inserts ledger records)
+// ============================================================================
+
+async function recordVaultMovement(params: {
+  shopId: string;
+  vaultType: VaultType;
+  direction: VaultDirection;
+  amount: number;
+  sourceType: VaultSourceType;
+  sourceId: string | null;
+  partyName: string;
+  notes: string;
+  txDate: string;
+  createdByName: string;
+}): Promise<void> {
+  const delta = params.direction === 'in' ? params.amount : -params.amount;
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data: shop } = await sb
+      .from('shops')
+      .select('cash_balance, gold_balance')
+      .eq('id', params.shopId)
+      .single();
+    if (!shop) return;
+
+    const currentBalance =
+      params.vaultType === 'cash' ? Number(shop.cash_balance) : Number(shop.gold_balance);
+    const nextBalance =
+      params.vaultType === 'cash' ? round2(currentBalance + delta) : round3(currentBalance + delta);
+
+    const updateObj =
+      params.vaultType === 'cash' ? { cash_balance: nextBalance } : { gold_balance: nextBalance };
+
+    await sb.from('shops').update(updateObj).eq('id', params.shopId);
+    await sb.from('vault_transactions').insert({
+      shop_id: params.shopId,
+      vault_type: params.vaultType,
+      direction: params.direction,
+      amount: params.vaultType === 'cash' ? round2(params.amount) : round3(params.amount),
+      balance_after: nextBalance,
+      source_type: params.sourceType,
+      source_id: params.sourceId,
+      party_name: params.partyName,
+      notes: params.notes,
+      tx_date: params.txDate,
+      created_by_name: params.createdByName,
+    });
+    return;
+  }
+
+  const db = readLocalDB();
+  const shop = db.shops.find((s) => s.id === params.shopId);
+  if (!shop) return;
+
+  const currentBalance = params.vaultType === 'cash' ? shop.cash_balance : shop.gold_balance;
+  const nextBalance =
+    params.vaultType === 'cash' ? round2(currentBalance + delta) : round3(currentBalance + delta);
+
+  if (params.vaultType === 'cash') {
+    shop.cash_balance = nextBalance;
+  } else {
+    shop.gold_balance = nextBalance;
+  }
+
+  db.vault_transactions.unshift({
+    id: uid(),
+    shop_id: params.shopId,
+    vault_type: params.vaultType,
+    direction: params.direction,
+    amount: params.vaultType === 'cash' ? round2(params.amount) : round3(params.amount),
+    balance_after: nextBalance,
+    source_type: params.sourceType,
+    source_id: params.sourceId,
+    party_name: params.partyName,
+    notes: params.notes,
+    tx_date: params.txDate,
+    created_by_name: params.createdByName,
+    created_at: new Date().toISOString(),
+  });
+
+  writeLocalDB(db);
+}
+
+export async function adjustVaultBalance(params: {
+  shopId: string;
+  vaultType: VaultType;
+  direction: VaultDirection;
+  amount: number;
+  partyName: string;
+  notes: string;
+  txDate: string;
+  createdByName: string;
+}): Promise<void> {
+  await recordVaultMovement({
+    ...params,
+    sourceType: 'manual_adjust',
+    sourceId: null,
+  });
+}
+
+// ============================================================================
+// 1. فواتير البيع (Sales Invoices)
+// المعادلة المعتمدة: الوزن × سعر الغرام الواحد × سعر الأجور
+// الأثر: يزيد صندوق الكاش + يقل صندوق الوزن
+// ============================================================================
+
+export async function createSalesInvoice(
+  user: UserProfile,
+  payload: {
+    invoiceDate: string;
+    customerName: string;
+    customerPhone: string;
+    customerAddress: string;
+    notes: string;
+    weight: number;
+    gramPrice: number;
+    laborPrice: number;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const totalAmount = round2(payload.weight * payload.gramPrice * payload.laborPrice);
+  const id = uid();
+  const now = new Date().toISOString();
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data } = await sb
+      .from('sales_invoices')
+      .insert({
+        shop_id: user.shop_id,
+        created_by: user.id,
+        created_by_name: user.full_name,
+        invoice_date: payload.invoiceDate,
+        customer_name: payload.customerName.trim(),
+        customer_phone: payload.customerPhone.trim(),
+        customer_address: payload.customerAddress.trim(),
+        notes: payload.notes.trim(),
+        weight: round3(payload.weight),
+        gram_price: round2(payload.gramPrice),
+        labor_price: round2(payload.laborPrice),
+        total_amount: totalAmount,
+      })
+      .select()
+      .single();
+
+    const invoiceId = data?.id || null;
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: 'in',
+      amount: totalAmount,
+      sourceType: 'sale',
+      sourceId: invoiceId,
+      partyName: payload.customerName.trim(),
+      notes: payload.notes.trim() || `فاتورة بيع (${payload.weight} غم)`,
+      txDate: payload.invoiceDate,
+      createdByName: user.full_name,
+    });
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'gold',
+      direction: 'out',
+      amount: round3(payload.weight),
+      sourceType: 'sale',
+      sourceId: invoiceId,
+      partyName: payload.customerName.trim(),
+      notes: payload.notes.trim() || 'مبيعات ذهب للزبون',
+      txDate: payload.invoiceDate,
+      createdByName: user.full_name,
+    });
+    return;
+  }
+
+  const db = readLocalDB();
+  db.sales_invoices.unshift({
+    id,
+    shop_id: user.shop_id,
+    created_by: user.id,
+    created_by_name: user.full_name,
+    invoice_date: payload.invoiceDate,
+    customer_name: payload.customerName.trim(),
+    customer_phone: payload.customerPhone.trim(),
+    customer_address: payload.customerAddress.trim(),
+    notes: payload.notes.trim(),
+    weight: round3(payload.weight),
+    gram_price: round2(payload.gramPrice),
+    labor_price: round2(payload.laborPrice),
+    total_amount: totalAmount,
+    created_at: now,
+  });
+  writeLocalDB(db);
+
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'cash',
+    direction: 'in',
+    amount: totalAmount,
+    sourceType: 'sale',
+    sourceId: id,
+    partyName: payload.customerName.trim(),
+    notes: payload.notes.trim() || `فاتورة بيع (${payload.weight} غم)`,
+    txDate: payload.invoiceDate,
+    createdByName: user.full_name,
+  });
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'gold',
+    direction: 'out',
+    amount: round3(payload.weight),
+    sourceType: 'sale',
+    sourceId: id,
+    partyName: payload.customerName.trim(),
+    notes: payload.notes.trim() || 'مبيعات ذهب للزبون',
+    txDate: payload.invoiceDate,
+    createdByName: user.full_name,
+  });
+}
+
+export async function deleteSalesInvoice(user: UserProfile, invoice: SalesInvoice): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('sales_invoices').delete().eq('id', invoice.id);
+  } else {
+    const db = readLocalDB();
+    db.sales_invoices = db.sales_invoices.filter((i) => i.id !== invoice.id);
+    writeLocalDB(db);
+  }
+
+  // Reverse cash (+) -> (-) and gold (-) -> (+)
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'cash',
+    direction: 'out',
+    amount: invoice.total_amount,
+    sourceType: 'reversal',
+    sourceId: invoice.id,
+    partyName: invoice.customer_name,
+    notes: `عكس قيد حذف فاتورة بيع (${invoice.weight} غم)`,
+    txDate: now,
+    createdByName: user.full_name,
+  });
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'gold',
+    direction: 'in',
+    amount: invoice.weight,
+    sourceType: 'reversal',
+    sourceId: invoice.id,
+    partyName: invoice.customer_name,
+    notes: `استرجاع وزن بعد حذف فاتورة بيع`,
+    txDate: now,
+    createdByName: user.full_name,
+  });
+}
+
+// ============================================================================
+// 2. فواتير الكسر (Scrap Invoices)
+// بيع: يزداد الكاش + يقل الوزن | شراء: يقل الكاش + يزداد الوزن
+// ============================================================================
+
+export async function createScrapInvoice(
+  user: UserProfile,
+  payload: {
+    operationType: ScrapOperationType;
+    partyName: string;
+    invoiceDate: string;
+    notes: string;
+    weight: number;
+    gramPrice: number;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const totalAmount = round2(payload.weight * payload.gramPrice);
+  const id = uid();
+  const now = new Date().toISOString();
+  const isSell = payload.operationType === 'sell';
+  const sourceType: VaultSourceType = isSell ? 'scrap_sell' : 'scrap_buy';
+
+  let savedId = id;
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data } = await sb
+      .from('scrap_invoices')
+      .insert({
+        shop_id: user.shop_id,
+        created_by: user.id,
+        created_by_name: user.full_name,
+        operation_type: payload.operationType,
+        party_name: payload.partyName.trim(),
+        invoice_date: payload.invoiceDate,
+        notes: payload.notes.trim(),
+        weight: round3(payload.weight),
+        gram_price: round2(payload.gramPrice),
+        total_amount: totalAmount,
+      })
+      .select()
+      .single();
+    savedId = data?.id || id;
+  } else {
+    const db = readLocalDB();
+    db.scrap_invoices.unshift({
+      id,
+      shop_id: user.shop_id,
+      created_by: user.id,
+      created_by_name: user.full_name,
+      operation_type: payload.operationType,
+      party_name: payload.partyName.trim(),
+      invoice_date: payload.invoiceDate,
+      notes: payload.notes.trim(),
+      weight: round3(payload.weight),
+      gram_price: round2(payload.gramPrice),
+      total_amount: totalAmount,
+      created_at: now,
+    });
+    writeLocalDB(db);
+  }
+
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'cash',
+    direction: isSell ? 'in' : 'out',
+    amount: totalAmount,
+    sourceType,
+    sourceId: savedId,
+    partyName: payload.partyName.trim(),
+    notes: payload.notes.trim() || (isSell ? 'كسر بيع لصايغ' : 'كسر شراء من صايغ'),
+    txDate: payload.invoiceDate,
+    createdByName: user.full_name,
+  });
+
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'gold',
+    direction: isSell ? 'out' : 'in',
+    amount: round3(payload.weight),
+    sourceType,
+    sourceId: savedId,
+    partyName: payload.partyName.trim(),
+    notes: payload.notes.trim() || (isSell ? 'خروج وزن كسر بيع' : 'دخول وزن كسر شراء'),
+    txDate: payload.invoiceDate,
+    createdByName: user.full_name,
+  });
+}
+
+export async function deleteScrapInvoice(user: UserProfile, invoice: ScrapInvoice): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+  const isSell = invoice.operation_type === 'sell';
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('scrap_invoices').delete().eq('id', invoice.id);
+  } else {
+    const db = readLocalDB();
+    db.scrap_invoices = db.scrap_invoices.filter((i) => i.id !== invoice.id);
+    writeLocalDB(db);
+  }
+
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'cash',
+    direction: isSell ? 'out' : 'in',
+    amount: invoice.total_amount,
+    sourceType: 'reversal',
+    sourceId: invoice.id,
+    partyName: invoice.party_name,
+    notes: `عكس قيد حذف فاتورة كسر (${isSell ? 'بيع' : 'شراء'})`,
+    txDate: now,
+    createdByName: user.full_name,
+  });
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'gold',
+    direction: isSell ? 'in' : 'out',
+    amount: invoice.weight,
+    sourceType: 'reversal',
+    sourceId: invoice.id,
+    partyName: invoice.party_name,
+    notes: `عكس وزن بعد حذف فاتورة كسر (${isSell ? 'بيع' : 'شراء'})`,
+    txDate: now,
+    createdByName: user.full_name,
+  });
+}
+
+// ============================================================================
+// 3. فواتير البضاعة (Merchandise Invoices)
+// الوزن × سعر الأجور = ينقص من الكاش فقط (لا يمس صندوق الذهب)
+// ============================================================================
+
+export async function createMerchandiseInvoice(
+  user: UserProfile,
+  payload: {
+    supplierName: string;
+    invoiceDate: string;
+    notes: string;
+    weight: number;
+    laborPrice: number;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const totalAmount = round2(payload.weight * payload.laborPrice);
+  const id = uid();
+  const now = new Date().toISOString();
+
+  let savedId = id;
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data } = await sb
+      .from('merchandise_invoices')
+      .insert({
+        shop_id: user.shop_id,
+        created_by: user.id,
+        created_by_name: user.full_name,
+        supplier_name: payload.supplierName.trim() || 'فاتورة بضاعة',
+        invoice_date: payload.invoiceDate,
+        notes: payload.notes.trim(),
+        weight: round3(payload.weight),
+        labor_price: round2(payload.laborPrice),
+        total_amount: totalAmount,
+      })
+      .select()
+      .single();
+    savedId = data?.id || id;
+  } else {
+    const db = readLocalDB();
+    db.merchandise_invoices.unshift({
+      id,
+      shop_id: user.shop_id,
+      created_by: user.id,
+      created_by_name: user.full_name,
+      supplier_name: payload.supplierName.trim() || 'فاتورة بضاعة',
+      invoice_date: payload.invoiceDate,
+      notes: payload.notes.trim(),
+      weight: round3(payload.weight),
+      labor_price: round2(payload.laborPrice),
+      total_amount: totalAmount,
+      created_at: now,
+    });
+    writeLocalDB(db);
+  }
+
+  // Cash ONLY (no gold vault impact)
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'cash',
+    direction: 'out',
+    amount: totalAmount,
+    sourceType: 'merchandise',
+    sourceId: savedId,
+    partyName: payload.supplierName.trim() || 'فاتورة بضاعة',
+    notes: payload.notes.trim() || `أجور بضاعة (${payload.weight} غم × ${payload.laborPrice})`,
+    txDate: payload.invoiceDate,
+    createdByName: user.full_name,
+  });
+}
+
+export async function deleteMerchandiseInvoice(
+  user: UserProfile,
+  invoice: MerchandiseInvoice
+): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('merchandise_invoices').delete().eq('id', invoice.id);
+  } else {
+    const db = readLocalDB();
+    db.merchandise_invoices = db.merchandise_invoices.filter((i) => i.id !== invoice.id);
+    writeLocalDB(db);
+  }
+
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'cash',
+    direction: 'in',
+    amount: invoice.total_amount,
+    sourceType: 'reversal',
+    sourceId: invoice.id,
+    partyName: invoice.supplier_name,
+    notes: `استرجاع مبلغ بعد حذف فاتورة بضاعة`,
+    txDate: now,
+    createdByName: user.full_name,
+  });
+}
+
+// ============================================================================
+// 4. المصاريف وأنواع المصاريف (Expenses & Categories)
+// تنقص من الكاش فقط
+// ============================================================================
+
+export async function createExpenseCategory(
+  shopId: string,
+  name: string
+): Promise<{ category?: ExpenseCategory; error?: string }> {
+  const cleanName = name.trim();
+  if (!cleanName) return { error: 'يرجى إدخال اسم نوع المصروف.' };
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data, error } = await sb
+      .from('expense_categories')
+      .insert({ shop_id: shopId, name: cleanName })
+      .select()
+      .single();
+    if (error || !data) {
+      return { error: 'هذا النوع موجود مسبقاً أو تعذر الحفظ.' };
+    }
+    return { category: data as ExpenseCategory };
+  }
+
+  const db = readLocalDB();
+  if (
+    db.expense_categories.some(
+      (c) => c.shop_id === shopId && c.name.trim().toLowerCase() === cleanName.toLowerCase()
+    )
+  ) {
+    return { error: 'هذا النوع موجود مسبقاً.' };
+  }
+  const cat: ExpenseCategory = {
+    id: uid(),
+    shop_id: shopId,
+    name: cleanName,
+    created_at: new Date().toISOString(),
+  };
+  db.expense_categories.push(cat);
+  writeLocalDB(db);
+  return { category: cat };
+}
+
+export async function createExpense(
+  user: UserProfile,
+  payload: {
+    notes: string;
+    categoryId: string | null;
+    categoryName: string;
+    amount: number;
+    expenseDate: string;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const id = uid();
+  const now = new Date().toISOString();
+  const amt = round2(payload.amount);
+
+  let savedId = id;
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data } = await sb
+      .from('expenses')
+      .insert({
+        shop_id: user.shop_id,
+        created_by: user.id,
+        created_by_name: user.full_name,
+        category_id: payload.categoryId,
+        category_name: payload.categoryName,
+        amount: amt,
+        notes: payload.notes.trim(),
+        expense_date: payload.expenseDate,
+      })
+      .select()
+      .single();
+    savedId = data?.id || id;
+  } else {
+    const db = readLocalDB();
+    db.expenses.unshift({
+      id,
+      shop_id: user.shop_id,
+      created_by: user.id,
+      created_by_name: user.full_name,
+      category_id: payload.categoryId,
+      category_name: payload.categoryName,
+      amount: amt,
+      notes: payload.notes.trim(),
+      expense_date: payload.expenseDate,
+      created_at: now,
+    });
+    writeLocalDB(db);
+  }
+
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'cash',
+    direction: 'out',
+    amount: amt,
+    sourceType: 'expense',
+    sourceId: savedId,
+    partyName: payload.categoryName,
+    notes: payload.notes.trim() || payload.categoryName,
+    txDate: payload.expenseDate,
+    createdByName: user.full_name,
+  });
+}
+
+export async function deleteExpense(user: UserProfile, expense: Expense): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('expenses').delete().eq('id', expense.id);
+  } else {
+    const db = readLocalDB();
+    db.expenses = db.expenses.filter((e) => e.id !== expense.id);
+    writeLocalDB(db);
+  }
+
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: 'cash',
+    direction: 'in',
+    amount: expense.amount,
+    sourceType: 'reversal',
+    sourceId: expense.id,
+    partyName: expense.category_name,
+    notes: `استرجاع مبلغ بعد حذف مصروف (${expense.category_name})`,
+    txDate: now,
+    createdByName: user.full_name,
+  });
+}
