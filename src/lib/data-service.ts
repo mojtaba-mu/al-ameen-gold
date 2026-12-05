@@ -371,9 +371,18 @@ export async function registerNewShop(
       return { error: authErr?.message || 'تعذر إنشاء الحساب في Supabase.' };
     }
 
-    const { data: shopData, error: shopErr } = await sb
+    if (!authData.session) {
+      return {
+        error:
+          'تم إنشاء الحساب، لكن يتطلب تأكيد البريد الإلكتروني. أوقف خيار Confirm email من إعدادات Supabase (Authentication > Providers > Email) ليتمكن المستخدم من الدخول مباشرة.',
+      };
+    }
+
+    const shopId = uid();
+    const { error: shopErr } = await sb
       .from('shops')
       .insert({
+        id: shopId,
         name: payload.shopName.trim(),
         owner_name: payload.ownerName.trim(),
         phone: payload.phone.trim(),
@@ -382,12 +391,10 @@ export async function registerNewShop(
         status: 'active',
         cash_balance: round2(payload.initialCash || 0),
         gold_balance: round3(payload.initialGold || 0),
-      })
-      .select()
-      .single();
+      });
 
-    if (shopErr || !shopData) {
-      return { error: shopErr?.message || 'تعذر إنشاء بيانات المحل.' };
+    if (shopErr) {
+      return { error: shopErr.message || 'تعذر إنشاء بيانات المحل.' };
     }
 
     const fullPerms: UserPermissions = {
@@ -404,7 +411,7 @@ export async function registerNewShop(
       .from('profiles')
       .insert({
         id: authData.user.id,
-        shop_id: shopData.id,
+        shop_id: shopId,
         full_name: payload.ownerName.trim(),
         username: cleanUsername,
         email: cleanEmail,
@@ -422,15 +429,15 @@ export async function registerNewShop(
 
     // Default expense categories
     await sb.from('expense_categories').insert([
-      { shop_id: shopData.id, name: 'إيجار المحل' },
-      { shop_id: shopData.id, name: 'كهرباء ومولد' },
-      { shop_id: shopData.id, name: 'ضيافة ومشروبات' },
-      { shop_id: shopData.id, name: 'رواتب موظفين' },
+      { shop_id: shopId, name: 'إيجار المحل' },
+      { shop_id: shopId, name: 'كهرباء ومولد' },
+      { shop_id: shopId, name: 'ضيافة ومشروبات' },
+      { shop_id: shopId, name: 'رواتب موظفين' },
     ]);
 
     if (payload.initialCash > 0) {
       await sb.from('vault_transactions').insert({
-        shop_id: shopData.id,
+        shop_id: shopId,
         vault_type: 'cash',
         direction: 'in',
         amount: round2(payload.initialCash),
@@ -444,7 +451,7 @@ export async function registerNewShop(
     }
     if (payload.initialGold > 0) {
       await sb.from('vault_transactions').insert({
-        shop_id: shopData.id,
+        shop_id: shopId,
         vault_type: 'gold',
         direction: 'in',
         amount: round3(payload.initialGold),

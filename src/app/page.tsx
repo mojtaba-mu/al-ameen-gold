@@ -43,20 +43,49 @@ export default function HomePage() {
     }
   }, []);
 
-  const bootstrap = useCallback(async () => {
+  const reloadSession = useCallback(async () => {
     setBooting(true);
-    const sessionUser = await getCurrentSession();
-    setUser(sessionUser);
-    if (sessionUser) {
-      await loadDataForUser(sessionUser);
-      setActiveSection(sessionUser.role === 'super_admin' ? 'super_admin' : 'dashboard');
+    try {
+      const sessionUser = await getCurrentSession();
+      setUser(sessionUser);
+      if (sessionUser) {
+        await loadDataForUser(sessionUser);
+        setActiveSection(sessionUser.role === 'super_admin' ? 'super_admin' : 'dashboard');
+      } else {
+        setShopBundle(null);
+        setSuperBundle(null);
+      }
+    } finally {
+      setBooting(false);
     }
-    setBooting(false);
   }, [loadDataForUser]);
 
   useEffect(() => {
-    void bootstrap();
-  }, [bootstrap]);
+    let cancelled = false;
+
+    const init = async () => {
+      try {
+        const sessionUser = await getCurrentSession();
+        if (cancelled) return;
+        setUser(sessionUser);
+        if (sessionUser) {
+          await loadDataForUser(sessionUser);
+          if (cancelled) return;
+          setActiveSection(sessionUser.role === 'super_admin' ? 'super_admin' : 'dashboard');
+        }
+      } finally {
+        if (!cancelled) {
+          setBooting(false);
+        }
+      }
+    };
+
+    void init();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loadDataForUser]);
 
   const handleAuthenticated = async (profile: UserProfile) => {
     setUser(profile);
@@ -174,7 +203,7 @@ export default function HomePage() {
         open={cloudModalOpen}
         onClose={() => setCloudModalOpen(false)}
         onSaved={() => {
-          void bootstrap();
+          void reloadSession();
         }}
       />
     </>
