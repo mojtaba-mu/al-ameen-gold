@@ -11,6 +11,7 @@ import {
 } from '@/lib/format';
 import { ScrapInvoice, ScrapOperationType, UserProfile } from '@/types';
 import { ModalDialog } from './ui/ModalDialog';
+import { NumericInput } from './ui/NumericInput';
 
 interface ScrapViewProps {
   user: UserProfile;
@@ -216,8 +217,8 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
               onChange={(e) => setOperationType(e.target.value as ScrapOperationType)}
               className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 text-sm font-medium outline-none focus:border-[#B8860B]"
             >
-              <option value="sell">بيع ذهب لصايغ (يزداد الكاش ويقل الوزن)</option>
-              <option value="buy">شراء ذهب من صايغ (يقل الكاش ويزداد الوزن)</option>
+              <option value="sell">بيع الكسر ( يزداد الكاش و يقل الوزن )</option>
+              <option value="buy">شراء كسر (يقل الكاش و يزداد الوزن)</option>
             </select>
           </div>
 
@@ -254,13 +255,10 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
                 الوزن بالغرام *
               </label>
-              <input
-                type="number"
+              <NumericInput
                 required
-                min="0.001"
-                step="any"
                 value={weight}
-                onChange={(e) => setWeight(e.target.value)}
+                onChange={setWeight}
                 placeholder="0.00"
                 className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
               />
@@ -269,13 +267,10 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
                 سعر الغرام (د.ع) *
               </label>
-              <input
-                type="number"
+              <NumericInput
                 required
-                min="0.01"
-                step="any"
                 value={gramPrice}
-                onChange={(e) => setGramPrice(e.target.value)}
+                onChange={setGramPrice}
                 placeholder="0"
                 className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
               />

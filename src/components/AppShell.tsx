@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import {
   Cloud,
   Gem,
+  Handshake,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -85,6 +86,12 @@ export function AppShell({
       label: 'المصاريف',
       icon: <WalletCards className="h-5 w-5" />,
       visible: !isSuper && (isShopAdmin || user.permissions.expenses),
+    },
+    {
+      id: 'debts',
+      label: 'الدائنين و المديونين',
+      icon: <Handshake className="h-5 w-5" />,
+      visible: !isSuper && (isShopAdmin || user.permissions.debts !== false),
     },
     {
       id: 'vaults',

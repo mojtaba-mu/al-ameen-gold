@@ -34,6 +34,7 @@ create table if not exists public.profiles (
     "merchandise": true,
     "expenses": true,
     "vaults": true,
+    "debts": true,
     "delete_invoices": false,
     "manage_users": false
   }'::jsonb,
@@ -132,6 +133,33 @@ create table if not exists public.vault_transactions (
   created_at timestamptz not null default now()
 );
 
+-- 9. الدائنون والمديونون (الأشخاص)
+create table if not exists public.debt_parties (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  party_type text not null check (party_type in ('creditor', 'debtor')),
+  name text not null,
+  phone text default '',
+  notes text default '',
+  created_by uuid references public.profiles(id) on delete set null,
+  created_by_name text default '',
+  created_at timestamptz not null default now()
+);
+
+-- 10. سجل الديون (ذهب أو كاش لكل دائن أو مديون)
+create table if not exists public.debt_records (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  party_id uuid not null references public.debt_parties(id) on delete cascade,
+  debt_type text not null check (debt_type in ('gold', 'cash')),
+  amount numeric(18, 3) not null,
+  notes text default '',
+  debt_date timestamptz not null default now(),
+  created_by uuid references public.profiles(id) on delete set null,
+  created_by_name text default '',
+  created_at timestamptz not null default now()
+);
+
 -- فهارس للأداء العالي
 create index if not exists idx_profiles_shop on public.profiles(shop_id);
 create index if not exists idx_sales_shop_date on public.sales_invoices(shop_id, invoice_date desc);
@@ -139,6 +167,8 @@ create index if not exists idx_scrap_shop_date on public.scrap_invoices(shop_id,
 create index if not exists idx_merchandise_shop_date on public.merchandise_invoices(shop_id, invoice_date desc);
 create index if not exists idx_expenses_shop_date on public.expenses(shop_id, expense_date desc);
 create index if not exists idx_vault_tx_shop_type on public.vault_transactions(shop_id, vault_type, tx_date desc);
+create index if not exists idx_debt_parties_shop_type on public.debt_parties(shop_id, party_type, created_at desc);
+create index if not exists idx_debt_records_party_date on public.debt_records(shop_id, party_id, debt_date desc);
 
 -- ============================================================================
 -- دوال مساعدة لأمان الصفوف (Row Level Security - RLS)
@@ -173,6 +203,8 @@ alter table public.scrap_invoices enable row level security;
 alter table public.merchandise_invoices enable row level security;
 alter table public.expenses enable row level security;
 alter table public.vault_transactions enable row level security;
+alter table public.debt_parties enable row level security;
+alter table public.debt_records enable row level security;
 
 -- سياسات جدول المحلات
 create policy "shops_select_own_or_super" on public.shops
@@ -228,5 +260,13 @@ create policy "expenses_shop_isolation" on public.expenses
   with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
 
 create policy "vault_transactions_shop_isolation" on public.vault_transactions
+  for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
+  with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
+
+create policy "debt_parties_shop_isolation" on public.debt_parties
+  for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
+  with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
+
+create policy "debt_records_shop_isolation" on public.debt_records
   for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
   with check (public.is_super_admin() or shop_id = public.current_user_shop_id());

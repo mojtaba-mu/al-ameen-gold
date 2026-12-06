@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { IBM_Plex_Sans_Arabic } from 'next/font/google';
+import { EnglishDigitsGuard } from '@/components/ui/EnglishDigitsGuard';
 import './globals.css';
 
 const ibmArabic = IBM_Plex_Sans_Arabic({
@@ -23,6 +24,7 @@ export default function RootLayout({
   return (
     <html lang="ar" dir="rtl" className={ibmArabic.variable}>
       <body className="font-sans antialiased bg-[#FAF8F4] text-[#1E242B] selection:bg-[#C59B27]/20 selection:text-[#1E242B]">
+        <EnglishDigitsGuard />
         {children}
       </body>
     </html>

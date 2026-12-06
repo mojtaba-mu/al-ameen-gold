@@ -17,6 +17,7 @@ const PERMISSION_LABELS: { key: keyof UserPermissions; label: string }[] = [
   { key: 'scrap', label: 'فواتير الكسر' },
   { key: 'merchandise', label: 'فواتير البضاعة' },
   { key: 'expenses', label: 'المصاريف' },
+  { key: 'debts', label: 'الدائنين و المديونين' },
   { key: 'vaults', label: 'الصناديق (كاش ووزن)' },
   { key: 'delete_invoices', label: 'حذف الفواتير' },
   { key: 'manage_users', label: 'إدارة الموظفين' },
@@ -27,6 +28,7 @@ const DEFAULT_EMP_PERMS: UserPermissions = {
   scrap: true,
   merchandise: false,
   expenses: true,
+  debts: true,
   vaults: true,
   delete_invoices: false,
   manage_users: false,
@@ -85,7 +87,11 @@ export function UsersView({ shopId, users, onRefresh }: UsersViewProps) {
     key: keyof UserPermissions
   ) => {
     if (emp.role === 'shop_admin') return;
-    const next = { ...emp.permissions, [key]: !emp.permissions[key] };
+    const currentVal =
+      key === 'debts'
+        ? emp.permissions.debts !== false
+        : Boolean(emp.permissions[key]);
+    const next = { ...emp.permissions, [key]: !currentVal };
     await updateEmployeePermissions(emp.id, next, emp.is_active);
     await onRefresh();
   };
@@ -159,7 +165,11 @@ export function UsersView({ shopId, users, onRefresh }: UsersViewProps) {
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {PERMISSION_LABELS.map((item) => {
-                    const enabled = isAdmin || emp.permissions[item.key];
+                    const enabled =
+                      isAdmin ||
+                      (item.key === 'debts'
+                        ? emp.permissions.debts !== false
+                        : Boolean(emp.permissions[item.key]));
                     return (
                       <button
                         key={item.key}
@@ -266,7 +276,7 @@ export function UsersView({ shopId, users, onRefresh }: UsersViewProps) {
                 >
                   <input
                     type="checkbox"
-                    checked={perms[item.key]}
+                    checked={Boolean(perms[item.key])}
                     onChange={() => togglePerm(item.key)}
                     className="h-4 w-4 accent-[#9A6F08]"
                   />

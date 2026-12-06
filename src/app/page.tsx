@@ -14,6 +14,7 @@ import { AppShell } from '@/components/AppShell';
 import { AuthView } from '@/components/AuthView';
 import { CloudConfigModal } from '@/components/CloudConfigModal';
 import { DashboardHome } from '@/components/DashboardHome';
+import { DebtsView } from '@/components/DebtsView';
 import { ExpensesView } from '@/components/ExpensesView';
 import { MerchandiseView } from '@/components/MerchandiseView';
 import { SalesView } from '@/components/SalesView';
@@ -172,6 +173,14 @@ export default function HomePage() {
                   user={user}
                   expenses={shopBundle.expenses}
                   categories={shopBundle.expenseCategories}
+                  onRefresh={handleRefresh}
+                />
+              )}
+              {activeSection === 'debts' && (
+                <DebtsView
+                  user={user}
+                  parties={shopBundle.debtParties}
+                  records={shopBundle.debtRecords}
                   onRefresh={handleRefresh}
                 />
               )}

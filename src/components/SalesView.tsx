@@ -11,6 +11,7 @@ import {
 } from '@/lib/format';
 import { SalesInvoice, UserProfile } from '@/types';
 import { ModalDialog } from './ui/ModalDialog';
+import { NumericInput } from './ui/NumericInput';
 
 interface SalesViewProps {
   user: UserProfile;
@@ -37,8 +38,8 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
   const w = Number(weight) || 0;
   const g = Number(gramPrice) || 0;
   const l = Number(laborPrice) || 0;
-  // المعادلة المعتمدة من المستخدم: الوزن × سعر الغرام الواحد × سعر الأجور
-  const previewTotal = w * g * l;
+  // المعادلة المعتمدة: (سعر الغرام + سعر الأجور) × الوزن بالغرام
+  const previewTotal = (g + l) * w;
 
   const canDelete = user.role === 'shop_admin' || user.permissions.delete_invoices;
 
@@ -56,7 +57,7 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName.trim() || w <= 0 || g <= 0 || l <= 0) return;
+    if (!customerName.trim() || w <= 0 || g <= 0 || laborPrice === '' || l < 0) return;
     setSaving(true);
     await createSalesInvoice(user, {
       invoiceDate: new Date(invoiceDate).toISOString(),
@@ -167,7 +168,7 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
                     {formatGrams(inv.weight)}
                   </td>
                   <td data-label="سعر الغرام">{formatIQD(inv.gram_price)}</td>
-                  <td data-label="سعر الأجور">{inv.labor_price}</td>
+                  <td data-label="سعر الأجور">{formatIQD(inv.labor_price)}</td>
                   <td data-label="الإجمالي" className="font-bold text-emerald-700">
                     {formatIQD(inv.total_amount)}
                   </td>
@@ -257,19 +258,16 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
             </div>
           </div>
 
-          {/* 3 Empty Numeric Fields: Weight * Gram Price * Labor Price */}
+          {/* 3 Numeric Fields: (Gram Price + Labor Price) * Weight */}
           <div className="grid gap-3 rounded-2xl border border-[#EAE2D3] bg-[#FAF7F0] p-3.5 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
                 الوزن (غرام) *
               </label>
-              <input
-                type="number"
+              <NumericInput
                 required
-                min="0.001"
-                step="any"
                 value={weight}
-                onChange={(e) => setWeight(e.target.value)}
+                onChange={setWeight}
                 placeholder="0.00"
                 className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
               />
@@ -278,13 +276,10 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
                 سعر الغرام الواحد *
               </label>
-              <input
-                type="number"
+              <NumericInput
                 required
-                min="0.01"
-                step="any"
                 value={gramPrice}
-                onChange={(e) => setGramPrice(e.target.value)}
+                onChange={setGramPrice}
                 placeholder="0"
                 className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
               />
@@ -293,13 +288,10 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
                 سعر الأجور *
               </label>
-              <input
-                type="number"
+              <NumericInput
                 required
-                min="0.01"
-                step="any"
                 value={laborPrice}
-                onChange={(e) => setLaborPrice(e.target.value)}
+                onChange={setLaborPrice}
                 placeholder="0"
                 className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
               />
@@ -309,7 +301,7 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
           {/* Live Preview */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm">
             <span className="font-medium text-emerald-900">
-              الناتج (الوزن × سعر الغرام × سعر الأجور):
+              الناتج ((سعر الغرام + سعر الأجور) × الوزن):
             </span>
             <span className="text-lg font-bold text-emerald-700">
               {formatIQD(previewTotal)}

@@ -1,3 +1,14 @@
+export const ARABIC_DIGITS_REGEX = /[\u0660-\u0669\u06F0-\u06F9]/;
+export const ARABIC_DIGITS_GLOBAL_REGEX = /[\u0660-\u0669\u06F0-\u06F9]/g;
+
+export function formatNumber(value: number, maxFractionDigits = 3): string {
+  const num = Number.isFinite(value) ? value : 0;
+  return new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: maxFractionDigits,
+  }).format(num);
+}
+
 export function formatIQD(value: number): string {
   const num = Number.isFinite(value) ? value : 0;
   return `${new Intl.NumberFormat('en-US', {
@@ -13,11 +24,22 @@ export function formatGrams(value: number): string {
   }).format(num)} غم`;
 }
 
+export function formatInputWithCommas(raw: string): string {
+  if (!raw) return '';
+  const cleaned = raw.replace(/,/g, '');
+  const hasDot = cleaned.includes('.');
+  const [intPart, decPart = ''] = cleaned.split('.');
+  const formattedInt = intPart
+    ? intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+    : '';
+  return hasDot ? `${formattedInt}.${decPart}` : formattedInt;
+}
+
 export function formatDateTime(iso: string): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat('ar-IQ', {
+  return new Intl.DateTimeFormat('ar-IQ-u-nu-latn', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -30,10 +52,17 @@ export function formatDateOnly(iso: string): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat('ar-IQ', {
+  return new Intl.DateTimeFormat('ar-IQ-u-nu-latn', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
+  }).format(date);
+}
+
+export function formatTimeOnly(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('ar-IQ-u-nu-latn', {
+    hour: '2-digit',
+    minute: '2-digit',
   }).format(date);
 }
 
@@ -42,6 +71,30 @@ export function getNowDateTimeLocal(): string {
   const offset = now.getTimezoneOffset();
   const local = new Date(now.getTime() - offset * 60_000);
   return local.toISOString().slice(0, 16);
+}
+
+export function getTodayDateLocal(): string {
+  const now = new Date();
+  const offset = now.getTimezoneOffset();
+  const local = new Date(now.getTime() - offset * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+export function combineDateWithCurrentTime(dateStr: string): string {
+  const now = new Date();
+  if (!dateStr) return now.toISOString();
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return now.toISOString();
+  const combined = new Date(
+    y,
+    m - 1,
+    d,
+    now.getHours(),
+    now.getMinutes(),
+    now.getSeconds(),
+    now.getMilliseconds()
+  );
+  return combined.toISOString();
 }
 
 export function getSourceTypeLabel(sourceType: string): string {

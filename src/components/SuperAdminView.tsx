@@ -11,7 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import { SuperAdminBundle, toggleShopStatus } from '@/lib/data-service';
-import { formatDateOnly, formatGrams, formatIQD } from '@/lib/format';
+import { formatDateOnly, formatGrams, formatIQD, formatNumber } from '@/lib/format';
 
 interface SuperAdminViewProps {
   bundle: SuperAdminBundle;
@@ -61,7 +61,7 @@ export function SuperAdminView({ bundle, onRefresh }: SuperAdminViewProps) {
             <span className="text-sm font-medium text-[#64748B]">إجمالي المحلات المشتركة</span>
             <Building2 className="h-5 w-5 text-[#9A6F08]" />
           </div>
-          <p className="mt-3 text-3xl font-bold text-[#1E242B]">{bundle.shops.length}</p>
+          <p className="mt-3 text-3xl font-bold text-[#1E242B]">{formatNumber(bundle.shops.length)}</p>
         </div>
 
         <div className="rounded-2xl border border-[#E8E2D5] bg-white p-5 shadow-xs">
@@ -69,7 +69,7 @@ export function SuperAdminView({ bundle, onRefresh }: SuperAdminViewProps) {
             <span className="text-sm font-medium text-[#64748B]">الاشتراكات النشطة</span>
             <CheckCircle2 className="h-5 w-5 text-emerald-600" />
           </div>
-          <p className="mt-3 text-3xl font-bold text-emerald-700">{activeCount}</p>
+          <p className="mt-3 text-3xl font-bold text-emerald-700">{formatNumber(activeCount)}</p>
         </div>
 
         <div className="rounded-2xl border border-[#E8E2D5] bg-white p-5 shadow-xs">
@@ -77,7 +77,7 @@ export function SuperAdminView({ bundle, onRefresh }: SuperAdminViewProps) {
             <span className="text-sm font-medium text-[#64748B]">إجمالي المستخدمين</span>
             <Users className="h-5 w-5 text-sky-600" />
           </div>
-          <p className="mt-3 text-3xl font-bold text-[#1E242B]">{bundle.profiles.length}</p>
+          <p className="mt-3 text-3xl font-bold text-[#1E242B]">{formatNumber(bundle.profiles.length)}</p>
         </div>
 
         <div className="rounded-2xl border border-[#E8E2D5] bg-white p-5 shadow-xs">
@@ -85,7 +85,7 @@ export function SuperAdminView({ bundle, onRefresh }: SuperAdminViewProps) {
             <span className="text-sm font-medium text-[#64748B]">إجمالي الفواتير والعمليات</span>
             <FileSpreadsheet className="h-5 w-5 text-[#B8860B]" />
           </div>
-          <p className="mt-3 text-3xl font-bold text-[#1E242B]">{totalInvoices}</p>
+          <p className="mt-3 text-3xl font-bold text-[#1E242B]">{formatNumber(totalInvoices)}</p>
         </div>
       </div>
 
@@ -145,7 +145,7 @@ export function SuperAdminView({ bundle, onRefresh }: SuperAdminViewProps) {
                         <div className="text-[#64748B]">{shop.address || '—'}</div>
                       </div>
                     </td>
-                    <td data-label="عدد المستخدمين">{staffCount}</td>
+                    <td data-label="عدد المستخدمين">{formatNumber(staffCount)}</td>
                     <td data-label="صندوق الكاش" className="font-medium text-emerald-700">
                       {formatIQD(shop.cash_balance)}
                     </td>

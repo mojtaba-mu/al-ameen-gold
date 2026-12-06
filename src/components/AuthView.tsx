@@ -14,6 +14,7 @@ import {
 import { loginUser, registerNewShop } from '@/lib/data-service';
 import { isSupabaseConfigured } from '@/lib/supabase';
 import { UserProfile } from '@/types';
+import { NumericInput } from './ui/NumericInput';
 
 interface AuthViewProps {
   onAuthenticated: (user: UserProfile) => void;
@@ -395,12 +396,9 @@ export function AuthView({ onAuthenticated, onOpenCloudConfig }: AuthViewProps) 
                   <label className="mb-1 block text-xs font-semibold text-[#475569]">
                     رصيد الكاش الافتتاحي (د.ع)
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
+                  <NumericInput
                     value={initialCash}
-                    onChange={(e) => setInitialCash(e.target.value)}
+                    onChange={setInitialCash}
                     placeholder="0"
                     className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-1.5 text-sm outline-none focus:border-[#B8860B]"
                   />
@@ -409,12 +407,9 @@ export function AuthView({ onAuthenticated, onOpenCloudConfig }: AuthViewProps) 
                   <label className="mb-1 block text-xs font-semibold text-[#475569]">
                     رصيد الوزن الافتتاحي (غرام)
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
+                  <NumericInput
                     value={initialGold}
-                    onChange={(e) => setInitialGold(e.target.value)}
+                    onChange={setInitialGold}
                     placeholder="0"
                     className="w-full rounded-lg border border-[#DDD5C7] bg-white px-3 py-1.5 text-sm outline-none focus:border-[#B8860B]"
                   />

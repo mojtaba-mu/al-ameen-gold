@@ -14,6 +14,7 @@ import {
   formatDateTime,
   formatGrams,
   formatIQD,
+  formatNumber,
   getNowDateTimeLocal,
   getSourceTypeLabel,
 } from '@/lib/format';
@@ -25,6 +26,7 @@ import {
   VaultType,
 } from '@/types';
 import { ModalDialog } from './ui/ModalDialog';
+import { NumericInput } from './ui/NumericInput';
 
 interface VaultsViewProps {
   user: UserProfile;
@@ -166,7 +168,7 @@ export function VaultsView({
       {/* Ledger Filter */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-lg font-bold text-[#1E242B]">
-          سجل حركات {selectedVault === 'cash' ? 'صندوق الكاش' : 'صندوق الوزن'} ({vaultTxs.length})
+          سجل حركات {selectedVault === 'cash' ? 'صندوق الكاش' : 'صندوق الوزن'} ({formatNumber(vaultTxs.length)})
         </h3>
         <div className="relative w-full max-w-sm">
           <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
@@ -288,14 +290,11 @@ export function VaultsView({
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
                 {selectedVault === 'cash' ? 'المبلغ (د.ع) *' : 'الوزن (غرام) *'}
               </label>
-              <input
-                type="number"
+              <NumericInput
                 required
                 autoFocus
-                min="0.001"
-                step="any"
                 value={adjAmount}
-                onChange={(e) => setAdjAmount(e.target.value)}
+                onChange={setAdjAmount}
                 placeholder="0"
                 className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
               />

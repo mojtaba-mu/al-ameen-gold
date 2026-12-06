@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Banknote,
   Coins,
+  Handshake,
   Package,
   Receipt,
   Scale,
@@ -16,6 +17,7 @@ import {
   formatDateTime,
   formatGrams,
   formatIQD,
+  formatNumber,
   getSourceTypeLabel,
 } from '@/lib/format';
 import { ActiveSection, UserProfile } from '@/types';
@@ -31,8 +33,15 @@ export function DashboardHome({
   bundle,
   onNavigate,
 }: DashboardHomeProps) {
-  const { shop, salesInvoices, scrapInvoices, merchandiseInvoices, expenses, vaultTransactions } =
-    bundle;
+  const {
+    shop,
+    salesInvoices,
+    scrapInvoices,
+    merchandiseInvoices,
+    expenses,
+    debtParties,
+    vaultTransactions,
+  } = bundle;
 
   const recentTxs = vaultTransactions.slice(0, 6);
 
@@ -75,6 +84,14 @@ export function DashboardHome({
       desc: 'تُخصم من الكاش فقط',
       icon: <WalletCards className="h-5 w-5 text-red-600" />,
       allowed: user.role === 'shop_admin' || user.permissions.expenses,
+    },
+    {
+      id: 'debts',
+      title: 'الدائنين و المديونين',
+      count: debtParties.length,
+      desc: 'المطلوب علينا والمطلوب لنا',
+      icon: <Handshake className="h-5 w-5 text-indigo-600" />,
+      allowed: user.role === 'shop_admin' || user.permissions.debts !== false,
     },
   ];
 
@@ -141,7 +158,7 @@ export function DashboardHome({
                 <span className="font-bold text-[#1E242B]">{card.title}</span>
                 {card.icon}
               </div>
-              <p className="mt-3 text-2xl font-bold text-[#1E242B]">{card.count}</p>
+              <p className="mt-3 text-2xl font-bold text-[#1E242B]">{formatNumber(card.count)}</p>
               <p className="mt-1 text-xs text-[#64748B]">{card.desc}</p>
             </button>
           ))}

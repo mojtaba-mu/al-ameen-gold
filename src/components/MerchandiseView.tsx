@@ -14,6 +14,7 @@ import {
 } from '@/lib/format';
 import { MerchandiseInvoice, UserProfile } from '@/types';
 import { ModalDialog } from './ui/ModalDialog';
+import { NumericInput } from './ui/NumericInput';
 
 interface MerchandiseViewProps {
   user: UserProfile;
@@ -218,13 +219,10 @@ export function MerchandiseView({
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
                 الوزن بالغرام (لحساب الأجور) *
               </label>
-              <input
-                type="number"
+              <NumericInput
                 required
-                min="0.001"
-                step="any"
                 value={weight}
-                onChange={(e) => setWeight(e.target.value)}
+                onChange={setWeight}
                 placeholder="0.00"
                 className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
               />
@@ -233,13 +231,10 @@ export function MerchandiseView({
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
                 سعر الأجور للغرام (د.ع) *
               </label>
-              <input
-                type="number"
+              <NumericInput
                 required
-                min="0.01"
-                step="any"
                 value={laborPrice}
-                onChange={(e) => setLaborPrice(e.target.value)}
+                onChange={setLaborPrice}
                 placeholder="0"
                 className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
               />

@@ -10,6 +10,7 @@ import {
 import { formatDateTime, formatIQD, getNowDateTimeLocal } from '@/lib/format';
 import { Expense, ExpenseCategory, UserProfile } from '@/types';
 import { ModalDialog } from './ui/ModalDialog';
+import { NumericInput } from './ui/NumericInput';
 
 interface ExpensesViewProps {
   user: UserProfile;
@@ -289,13 +290,10 @@ export function ExpensesView({
               <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
                 المبلغ (دينار عراقي) *
               </label>
-              <input
-                type="number"
+              <NumericInput
                 required
-                min="1"
-                step="any"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={setAmount}
                 placeholder="0"
                 className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 text-sm outline-none focus:border-[#B8860B]"
               />

@@ -1,4 +1,8 @@
 import {
+  DebtAssetType,
+  DebtParty,
+  DebtPartyType,
+  DebtRecord,
   Expense,
   ExpenseCategory,
   MerchandiseInvoice,
@@ -13,6 +17,7 @@ import {
   VaultTransaction,
   VaultType,
 } from '@/types';
+import { formatNumber } from './format';
 import { getSupabaseClient, isSupabaseConfigured } from './supabase';
 
 const LOCAL_DB_KEY = 'alameen_gold_db_v1';
@@ -27,6 +32,8 @@ interface LocalDatabase {
   merchandise_invoices: MerchandiseInvoice[];
   expenses: Expense[];
   vault_transactions: VaultTransaction[];
+  debt_parties: DebtParty[];
+  debt_records: DebtRecord[];
 }
 
 export interface ShopBundle {
@@ -38,6 +45,8 @@ export interface ShopBundle {
   merchandiseInvoices: MerchandiseInvoice[];
   expenses: Expense[];
   vaultTransactions: VaultTransaction[];
+  debtParties: DebtParty[];
+  debtRecords: DebtRecord[];
 }
 
 export interface SuperAdminBundle {
@@ -110,6 +119,7 @@ function createSeedDatabase(): LocalDatabase {
           merchandise: true,
           expenses: true,
           vaults: true,
+          debts: true,
           delete_invoices: true,
           manage_users: true,
         },
@@ -131,6 +141,7 @@ function createSeedDatabase(): LocalDatabase {
           merchandise: true,
           expenses: true,
           vaults: true,
+          debts: true,
           delete_invoices: true,
           manage_users: true,
         },
@@ -152,6 +163,7 @@ function createSeedDatabase(): LocalDatabase {
           merchandise: false,
           expenses: true,
           vaults: true,
+          debts: true,
           delete_invoices: false,
           manage_users: false,
         },
@@ -202,6 +214,8 @@ function createSeedDatabase(): LocalDatabase {
         created_at: now,
       },
     ],
+    debt_parties: [],
+    debt_records: [],
   };
 }
 
@@ -214,7 +228,19 @@ function readLocalDB(): LocalDatabase {
     return seed;
   }
   try {
-    return JSON.parse(raw) as LocalDatabase;
+    const parsed = JSON.parse(raw) as Partial<LocalDatabase>;
+    return {
+      shops: parsed.shops || [],
+      profiles: parsed.profiles || [],
+      expense_categories: parsed.expense_categories || [],
+      sales_invoices: parsed.sales_invoices || [],
+      scrap_invoices: parsed.scrap_invoices || [],
+      merchandise_invoices: parsed.merchandise_invoices || [],
+      expenses: parsed.expenses || [],
+      vault_transactions: parsed.vault_transactions || [],
+      debt_parties: parsed.debt_parties || [],
+      debt_records: parsed.debt_records || [],
+    };
   } catch {
     const seed = createSeedDatabase();
     window.localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(seed));
@@ -403,6 +429,7 @@ export async function registerNewShop(
       merchandise: true,
       expenses: true,
       vaults: true,
+      debts: true,
       delete_invoices: true,
       manage_users: true,
     };
@@ -507,6 +534,7 @@ export async function registerNewShop(
       merchandise: true,
       expenses: true,
       vaults: true,
+      debts: true,
       delete_invoices: true,
       manage_users: true,
     },
@@ -572,17 +600,29 @@ export async function registerNewShop(
 export async function getShopBundle(shopId: string): Promise<ShopBundle | null> {
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
-    const [shopRes, usersRes, catsRes, salesRes, scrapRes, merchRes, expRes, txRes] =
-      await Promise.all([
-        sb.from('shops').select('*').eq('id', shopId).single(),
-        sb.from('profiles').select('*').eq('shop_id', shopId).order('created_at', { ascending: false }),
-        sb.from('expense_categories').select('*').eq('shop_id', shopId).order('created_at', { ascending: true }),
-        sb.from('sales_invoices').select('*').eq('shop_id', shopId).order('invoice_date', { ascending: false }),
-        sb.from('scrap_invoices').select('*').eq('shop_id', shopId).order('invoice_date', { ascending: false }),
-        sb.from('merchandise_invoices').select('*').eq('shop_id', shopId).order('invoice_date', { ascending: false }),
-        sb.from('expenses').select('*').eq('shop_id', shopId).order('expense_date', { ascending: false }),
-        sb.from('vault_transactions').select('*').eq('shop_id', shopId).order('tx_date', { ascending: false }),
-      ]);
+    const [
+      shopRes,
+      usersRes,
+      catsRes,
+      salesRes,
+      scrapRes,
+      merchRes,
+      expRes,
+      txRes,
+      debtPartiesRes,
+      debtRecordsRes,
+    ] = await Promise.all([
+      sb.from('shops').select('*').eq('id', shopId).single(),
+      sb.from('profiles').select('*').eq('shop_id', shopId).order('created_at', { ascending: false }),
+      sb.from('expense_categories').select('*').eq('shop_id', shopId).order('created_at', { ascending: true }),
+      sb.from('sales_invoices').select('*').eq('shop_id', shopId).order('invoice_date', { ascending: false }),
+      sb.from('scrap_invoices').select('*').eq('shop_id', shopId).order('invoice_date', { ascending: false }),
+      sb.from('merchandise_invoices').select('*').eq('shop_id', shopId).order('invoice_date', { ascending: false }),
+      sb.from('expenses').select('*').eq('shop_id', shopId).order('expense_date', { ascending: false }),
+      sb.from('vault_transactions').select('*').eq('shop_id', shopId).order('tx_date', { ascending: false }),
+      sb.from('debt_parties').select('*').eq('shop_id', shopId).order('created_at', { ascending: false }),
+      sb.from('debt_records').select('*').eq('shop_id', shopId).order('debt_date', { ascending: false }),
+    ]);
 
     if (!shopRes.data) return null;
     return {
@@ -621,6 +661,11 @@ export async function getShopBundle(shopId: string): Promise<ShopBundle | null> 
         amount: Number(t.amount),
         balance_after: Number(t.balance_after),
       })),
+      debtParties: (debtPartiesRes.data || []) as DebtParty[],
+      debtRecords: ((debtRecordsRes.data || []) as DebtRecord[]).map((r) => ({
+        ...r,
+        amount: Number(r.amount),
+      })),
     };
   }
 
@@ -636,6 +681,8 @@ export async function getShopBundle(shopId: string): Promise<ShopBundle | null> 
     merchandiseInvoices: db.merchandise_invoices.filter((i) => i.shop_id === shopId),
     expenses: db.expenses.filter((e) => e.shop_id === shopId),
     vaultTransactions: db.vault_transactions.filter((t) => t.shop_id === shopId),
+    debtParties: db.debt_parties.filter((p) => p.shop_id === shopId),
+    debtRecords: db.debt_records.filter((r) => r.shop_id === shopId),
   };
 }
 
@@ -883,7 +930,7 @@ export async function adjustVaultBalance(params: {
 
 // ============================================================================
 // 1. فواتير البيع (Sales Invoices)
-// المعادلة المعتمدة: الوزن × سعر الغرام الواحد × سعر الأجور
+// المعادلة المعتمدة: (سعر الغرام + سعر الأجور) × الوزن بالغرام
 // الأثر: يزيد صندوق الكاش + يقل صندوق الوزن
 // ============================================================================
 
@@ -901,7 +948,7 @@ export async function createSalesInvoice(
   }
 ): Promise<void> {
   if (!user.shop_id) return;
-  const totalAmount = round2(payload.weight * payload.gramPrice * payload.laborPrice);
+  const totalAmount = round2((payload.gramPrice + payload.laborPrice) * payload.weight);
   const id = uid();
   const now = new Date().toISOString();
 
@@ -935,7 +982,7 @@ export async function createSalesInvoice(
       sourceType: 'sale',
       sourceId: invoiceId,
       partyName: payload.customerName.trim(),
-      notes: payload.notes.trim() || `فاتورة بيع (${payload.weight} غم)`,
+      notes: payload.notes.trim() || `فاتورة بيع (${formatNumber(payload.weight)} غم)`,
       txDate: payload.invoiceDate,
       createdByName: user.full_name,
     });
@@ -1021,7 +1068,7 @@ export async function deleteSalesInvoice(user: UserProfile, invoice: SalesInvoic
     sourceType: 'reversal',
     sourceId: invoice.id,
     partyName: invoice.customer_name,
-    notes: `عكس قيد حذف فاتورة بيع (${invoice.weight} غم)`,
+    notes: `عكس قيد حذف فاتورة بيع (${formatNumber(invoice.weight)} غم)`,
     txDate: now,
     createdByName: user.full_name,
   });
@@ -1234,7 +1281,7 @@ export async function createMerchandiseInvoice(
     sourceType: 'merchandise',
     sourceId: savedId,
     partyName: payload.supplierName.trim() || 'فاتورة بضاعة',
-    notes: payload.notes.trim() || `أجور بضاعة (${payload.weight} غم × ${payload.laborPrice})`,
+    notes: payload.notes.trim() || `أجور بضاعة (${formatNumber(payload.weight)} غم × ${formatNumber(payload.laborPrice)})`,
     txDate: payload.invoiceDate,
     createdByName: user.full_name,
   });
@@ -1403,4 +1450,144 @@ export async function deleteExpense(user: UserProfile, expense: Expense): Promis
     txDate: now,
     createdByName: user.full_name,
   });
+}
+
+// ============================================================================
+// 5. الدائنون والمديونون (Creditors & Debtors)
+// ============================================================================
+
+export async function createDebtParty(
+  user: UserProfile,
+  payload: {
+    partyType: DebtPartyType;
+    name: string;
+    phone: string;
+    notes: string;
+  }
+): Promise<{ party?: DebtParty; error?: string }> {
+  if (!user.shop_id) return { error: 'لا يوجد محل مرتبط بالحساب.' };
+  const cleanName = payload.name.trim();
+  if (!cleanName) return { error: 'يرجى إدخال الاسم.' };
+
+  const id = uid();
+  const now = new Date().toISOString();
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data, error } = await sb
+      .from('debt_parties')
+      .insert({
+        shop_id: user.shop_id,
+        party_type: payload.partyType,
+        name: cleanName,
+        phone: payload.phone.trim(),
+        notes: payload.notes.trim(),
+        created_by: user.id,
+        created_by_name: user.full_name,
+      })
+      .select()
+      .single();
+    if (error || !data) {
+      return { error: error?.message || 'تعذر حفظ البيانات.' };
+    }
+    return { party: data as DebtParty };
+  }
+
+  const db = readLocalDB();
+  const newParty: DebtParty = {
+    id,
+    shop_id: user.shop_id,
+    party_type: payload.partyType,
+    name: cleanName,
+    phone: payload.phone.trim(),
+    notes: payload.notes.trim(),
+    created_by: user.id,
+    created_by_name: user.full_name,
+    created_at: now,
+  };
+  db.debt_parties.unshift(newParty);
+  writeLocalDB(db);
+  return { party: newParty };
+}
+
+export async function deleteDebtParty(
+  user: UserProfile,
+  partyId: string
+): Promise<void> {
+  if (!user.shop_id) return;
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('debt_parties').delete().eq('id', partyId);
+    return;
+  }
+
+  const db = readLocalDB();
+  db.debt_parties = db.debt_parties.filter((p) => p.id !== partyId);
+  db.debt_records = db.debt_records.filter((r) => r.party_id !== partyId);
+  writeLocalDB(db);
+}
+
+export async function createDebtRecord(
+  user: UserProfile,
+  payload: {
+    partyId: string;
+    debtType: DebtAssetType;
+    amount: number;
+    notes: string;
+    debtDate: string;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const id = uid();
+  const now = new Date().toISOString();
+  const cleanAmount =
+    payload.debtType === 'gold' ? round3(payload.amount) : round2(payload.amount);
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('debt_records').insert({
+      shop_id: user.shop_id,
+      party_id: payload.partyId,
+      debt_type: payload.debtType,
+      amount: cleanAmount,
+      notes: payload.notes.trim(),
+      debt_date: payload.debtDate,
+      created_by: user.id,
+      created_by_name: user.full_name,
+    });
+    return;
+  }
+
+  const db = readLocalDB();
+  db.debt_records.unshift({
+    id,
+    shop_id: user.shop_id,
+    party_id: payload.partyId,
+    debt_type: payload.debtType,
+    amount: cleanAmount,
+    notes: payload.notes.trim(),
+    debt_date: payload.debtDate,
+    created_by: user.id,
+    created_by_name: user.full_name,
+    created_at: now,
+  });
+  writeLocalDB(db);
+}
+
+export async function deleteDebtRecord(
+  user: UserProfile,
+  recordId: string
+): Promise<void> {
+  if (!user.shop_id) return;
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('debt_records').delete().eq('id', recordId);
+    return;
+  }
+
+  const db = readLocalDB();
+  db.debt_records = db.debt_records.filter((r) => r.id !== recordId);
+  writeLocalDB(db);
 }

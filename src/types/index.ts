@@ -6,6 +6,7 @@ export interface UserPermissions {
   merchandise: boolean;
   expenses: boolean;
   vaults: boolean;
+  debts?: boolean;
   delete_invoices: boolean;
   manage_users: boolean;
 }
@@ -58,7 +59,7 @@ export interface SalesInvoice {
   weight: number;
   gram_price: number;
   labor_price: number;
-  total_amount: number; // weight * gram_price * labor_price
+  total_amount: number; // (gram_price + labor_price) * weight
   created_at: string;
 }
 
@@ -133,12 +134,41 @@ export interface VaultTransaction {
   created_at: string;
 }
 
+export type DebtPartyType = 'creditor' | 'debtor';
+export type DebtAssetType = 'gold' | 'cash';
+
+export interface DebtParty {
+  id: string;
+  shop_id: string;
+  party_type: DebtPartyType;
+  name: string;
+  phone: string;
+  notes: string;
+  created_by: string | null;
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface DebtRecord {
+  id: string;
+  shop_id: string;
+  party_id: string;
+  debt_type: DebtAssetType;
+  amount: number; // وزن بالغرام إذا ذهب، أو مبلغ بالدينار العراقي إذا كاش
+  notes: string;
+  debt_date: string;
+  created_by: string | null;
+  created_by_name: string;
+  created_at: string;
+}
+
 export type ActiveSection =
   | 'dashboard'
   | 'sales'
   | 'scrap'
   | 'merchandise'
   | 'expenses'
+  | 'debts'
   | 'vaults'
   | 'users'
   | 'super_admin';
