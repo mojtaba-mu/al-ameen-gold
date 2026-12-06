@@ -862,7 +862,7 @@ async function recordVaultMovement(params: {
       params.vaultType === 'cash' ? { cash_balance: nextBalance } : { gold_balance: nextBalance };
 
     await sb.from('shops').update(updateObj).eq('id', params.shopId);
-    await sb.from('vault_transactions').insert({
+    const txPayload = {
       shop_id: params.shopId,
       vault_type: params.vaultType,
       direction: params.direction,
@@ -874,7 +874,15 @@ async function recordVaultMovement(params: {
       notes: params.notes,
       tx_date: params.txDate,
       created_by_name: params.createdByName,
-    });
+    };
+    const { error: txErr } = await sb.from('vault_transactions').insert(txPayload);
+    // Fallback if older Supabase DB hasn't updated source_type CHECK constraint yet
+    if (txErr && (params.sourceType === 'debt_creditor' || params.sourceType === 'debt_debtor')) {
+      await sb.from('vault_transactions').insert({
+        ...txPayload,
+        source_type: 'manual_adjust',
+      });
+    }
     return;
   }
 
@@ -1512,26 +1520,48 @@ export async function createDebtParty(
 
 export async function deleteDebtParty(
   user: UserProfile,
-  partyId: string
+  party: DebtParty,
+  partyRecords: DebtRecord[]
 ): Promise<void> {
   if (!user.shop_id) return;
+  const now = new Date().toISOString();
+  const isCreditor = party.party_type === 'creditor';
 
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
-    await sb.from('debt_parties').delete().eq('id', partyId);
-    return;
+    await sb.from('debt_parties').delete().eq('id', party.id);
+  } else {
+    const db = readLocalDB();
+    db.debt_parties = db.debt_parties.filter((p) => p.id !== party.id);
+    db.debt_records = db.debt_records.filter((r) => r.party_id !== party.id);
+    writeLocalDB(db);
   }
 
-  const db = readLocalDB();
-  db.debt_parties = db.debt_parties.filter((p) => p.id !== partyId);
-  db.debt_records = db.debt_records.filter((r) => r.party_id !== partyId);
-  writeLocalDB(db);
+  // Reverse vault movements for all deleted debt records of this party
+  for (const rec of partyRecords) {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: rec.debt_type,
+      direction: isCreditor ? 'out' : 'in',
+      amount: rec.amount,
+      sourceType: 'reversal',
+      sourceId: rec.id,
+      partyName: party.name,
+      notes: `عكس قيد حذف ${isCreditor ? 'دائن' : 'مديون'} (${
+        rec.debt_type === 'gold'
+          ? `${formatNumber(rec.amount)} غم`
+          : `${formatNumber(rec.amount)} د.ع`
+      })`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  }
 }
 
 export async function createDebtRecord(
   user: UserProfile,
   payload: {
-    partyId: string;
+    party: DebtParty;
     debtType: DebtAssetType;
     amount: number;
     notes: string;
@@ -1543,51 +1573,92 @@ export async function createDebtRecord(
   const now = new Date().toISOString();
   const cleanAmount =
     payload.debtType === 'gold' ? round3(payload.amount) : round2(payload.amount);
+  const isCreditor = payload.party.party_type === 'creditor';
 
+  let savedId = id;
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
-    await sb.from('debt_records').insert({
+    const { data } = await sb
+      .from('debt_records')
+      .insert({
+        shop_id: user.shop_id,
+        party_id: payload.party.id,
+        debt_type: payload.debtType,
+        amount: cleanAmount,
+        notes: payload.notes.trim(),
+        debt_date: payload.debtDate,
+        created_by: user.id,
+        created_by_name: user.full_name,
+      })
+      .select()
+      .single();
+    savedId = data?.id || id;
+  } else {
+    const db = readLocalDB();
+    db.debt_records.unshift({
+      id,
       shop_id: user.shop_id,
-      party_id: payload.partyId,
+      party_id: payload.party.id,
       debt_type: payload.debtType,
       amount: cleanAmount,
       notes: payload.notes.trim(),
       debt_date: payload.debtDate,
       created_by: user.id,
       created_by_name: user.full_name,
+      created_at: now,
     });
-    return;
+    writeLocalDB(db);
   }
 
-  const db = readLocalDB();
-  db.debt_records.unshift({
-    id,
-    shop_id: user.shop_id,
-    party_id: payload.partyId,
-    debt_type: payload.debtType,
+  // دائن (المطلوب علينا): استلمنا منه ذهب أو كاش -> يزداد الصندوق (in)
+  // مديون (المطلوب لنا): أعطيناه ذهب أو كاش -> يقل الصندوق (out)
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: payload.debtType,
+    direction: isCreditor ? 'in' : 'out',
     amount: cleanAmount,
-    notes: payload.notes.trim(),
-    debt_date: payload.debtDate,
-    created_by: user.id,
-    created_by_name: user.full_name,
-    created_at: now,
+    sourceType: isCreditor ? 'debt_creditor' : 'debt_debtor',
+    sourceId: savedId,
+    partyName: payload.party.name,
+    notes:
+      payload.notes.trim() ||
+      (isCreditor
+        ? `دين علينا (${payload.debtType === 'gold' ? 'ذهب' : 'كاش'})`
+        : `دين لنا (${payload.debtType === 'gold' ? 'ذهب' : 'كاش'})`),
+    txDate: payload.debtDate,
+    createdByName: user.full_name,
   });
-  writeLocalDB(db);
 }
 
 export async function deleteDebtRecord(
   user: UserProfile,
-  recordId: string
+  party: DebtParty,
+  record: DebtRecord
 ): Promise<void> {
   if (!user.shop_id) return;
+  const now = new Date().toISOString();
+  const isCreditor = party.party_type === 'creditor';
 
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
-    await sb.from('debt_records').delete().eq('id', recordId);
-    return;
+    await sb.from('debt_records').delete().eq('id', record.id);
+  } else {
+    const db = readLocalDB();
+    db.debt_records = db.debt_records.filter((r) => r.id !== record.id);
+    writeLocalDB(db);
   }
 
-  const db = readLocalDB();
-  db.debt_records = db.debt_records.filter((r) => r.id !== recordId);
-  writeLocalDB(db);
+  // Reverse the vault movement: creditor ('in' -> 'out'), debtor ('out' -> 'in')
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: record.debt_type,
+    direction: isCreditor ? 'out' : 'in',
+    amount: record.amount,
+    sourceType: 'reversal',
+    sourceId: record.id,
+    partyName: party.name,
+    notes: `عكس قيد حذف دين (${isCreditor ? 'دائن - المطلوب علينا' : 'مديون - المطلوب لنا'})`,
+    txDate: now,
+    createdByName: user.full_name,
+  });
 }

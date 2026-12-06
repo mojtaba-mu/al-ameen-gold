@@ -109,6 +109,10 @@ export function getSourceTypeLabel(sourceType: string): string {
       return 'فاتورة بضاعة (أجور)';
     case 'expense':
       return 'مصروف';
+    case 'debt_creditor':
+      return 'دين (دائن - المطلوب علينا)';
+    case 'debt_debtor':
+      return 'دين (مديون - المطلوب لنا)';
     case 'manual_adjust':
       return 'رصيد افتتاحي / تعديل';
     case 'reversal':

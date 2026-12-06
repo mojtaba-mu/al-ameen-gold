@@ -182,7 +182,7 @@ export function DebtsView({
     if (num <= 0) return;
     setSaving(true);
     await createDebtRecord(user, {
-      partyId: selectedParty.id,
+      party: selectedParty,
       debtType,
       amount: num,
       notes: debtNotes,
@@ -196,7 +196,8 @@ export function DebtsView({
   const handleConfirmDeleteParty = async () => {
     if (!deletePartyTarget) return;
     setSaving(true);
-    await deleteDebtParty(user, deletePartyTarget.id);
+    const partyRecs = records.filter((r) => r.party_id === deletePartyTarget.id);
+    await deleteDebtParty(user, deletePartyTarget, partyRecs);
     setSaving(false);
     if (selectedPartyId === deletePartyTarget.id) {
       setSelectedPartyId(null);
@@ -206,9 +207,9 @@ export function DebtsView({
   };
 
   const handleConfirmDeleteRecord = async () => {
-    if (!deleteRecordTarget) return;
+    if (!deleteRecordTarget || !selectedParty) return;
     setSaving(true);
-    await deleteDebtRecord(user, deleteRecordTarget.id);
+    await deleteDebtRecord(user, selectedParty, deleteRecordTarget);
     setSaving(false);
     setDeleteRecordTarget(null);
     await onRefresh();
@@ -451,6 +452,26 @@ export function DebtsView({
               </div>
             </div>
 
+            {/* Vault Impact Preview */}
+            <div
+              className={`rounded-xl border px-4 py-3 text-xs font-semibold ${
+                isCreditor
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-red-200 bg-red-50 text-red-900'
+              }`}
+            >
+              {(() => {
+                const val = Number(debtAmount) || 0;
+                const formatted =
+                  debtType === 'gold' ? formatGrams(val) : formatIQD(val);
+                const vaultLabel =
+                  debtType === 'gold' ? 'صندوق الوزن (الذهب)' : 'صندوق الكاش';
+                return isCreditor
+                  ? `الأثر على الصندوق: +${formatted} (يزداد ${vaultLabel})`
+                  : `الأثر على الصندوق: -${formatted} (يقل ${vaultLabel})`;
+              })()}
+            </div>
+
             {/* Optional Notes */}
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
@@ -489,7 +510,7 @@ export function DebtsView({
           open={Boolean(deleteRecordTarget)}
           onClose={() => setDeleteRecordTarget(null)}
           title="تأكيد حذف الدين"
-          subtitle="سيتم إزالة هذا القيد من سجل الديون."
+          subtitle="سيتم إزالة هذا القيد وعكس أثره تلقائياً في الصندوق."
         >
           <div className="space-y-4">
             <p className="text-sm text-[#475569]">
@@ -831,7 +852,7 @@ export function DebtsView({
         open={Boolean(deletePartyTarget)}
         onClose={() => setDeletePartyTarget(null)}
         title="تأكيد الحذف"
-        subtitle="سيتم حذف هذا الشخص مع جميع الديون المسجلة له."
+        subtitle="سيتم حذف هذا الشخص مع جميع ديونه وعكس أثرها تلقائياً في الصناديق."
       >
         <div className="space-y-4">
           <p className="text-sm text-[#475569]">

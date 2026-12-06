@@ -123,7 +123,7 @@ create table if not exists public.vault_transactions (
   amount numeric(18, 3) not null,
   balance_after numeric(18, 3) not null,
   source_type text not null check (
-    source_type in ('sale', 'scrap_sell', 'scrap_buy', 'merchandise', 'expense', 'manual_adjust', 'reversal')
+    source_type in ('sale', 'scrap_sell', 'scrap_buy', 'merchandise', 'expense', 'debt_creditor', 'debt_debtor', 'manual_adjust', 'reversal')
   ),
   source_id uuid,
   party_name text not null,

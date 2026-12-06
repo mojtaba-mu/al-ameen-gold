@@ -115,6 +115,8 @@ export type VaultSourceType =
   | 'scrap_buy'
   | 'merchandise'
   | 'expense'
+  | 'debt_creditor'
+  | 'debt_debtor'
   | 'manual_adjust'
   | 'reversal';
 
