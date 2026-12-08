@@ -1,15 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Plus, Receipt, Search, Trash2 } from 'lucide-react';
+import { Clock, Plus, Receipt, Search, Trash2 } from 'lucide-react';
 import { createSalesInvoice, deleteSalesInvoice } from '@/lib/data-service';
 import {
   formatDateTime,
   formatGrams,
   formatIQD,
-  getNowDateTimeLocal,
 } from '@/lib/format';
-import { SalesInvoice, UserProfile } from '@/types';
+import { PaymentMethod, SalesInvoice, UserProfile } from '@/types';
 import { ModalDialog } from './ui/ModalDialog';
 import { NumericInput } from './ui/NumericInput';
 
@@ -26,7 +25,7 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
   const [saving, setSaving] = useState(false);
 
   // Form fields
-  const [invoiceDate, setInvoiceDate] = useState(getNowDateTimeLocal());
+  const [autoNowPreview, setAutoNowPreview] = useState(() => new Date().toISOString());
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
@@ -34,6 +33,7 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
   const [weight, setWeight] = useState('');
   const [gramPrice, setGramPrice] = useState('');
   const [laborPrice, setLaborPrice] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
 
   const w = Number(weight) || 0;
   const g = Number(gramPrice) || 0;
@@ -44,7 +44,7 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
   const canDelete = user.role === 'shop_admin' || user.permissions.delete_invoices;
 
   const openNew = () => {
-    setInvoiceDate(getNowDateTimeLocal());
+    setAutoNowPreview(new Date().toISOString());
     setCustomerName('');
     setCustomerPhone('');
     setCustomerAddress('');
@@ -52,6 +52,7 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
     setWeight('');
     setGramPrice('');
     setLaborPrice('');
+    setPaymentMethod('cash');
     setOpenModal(true);
   };
 
@@ -60,7 +61,7 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
     if (!customerName.trim() || w <= 0 || g <= 0 || laborPrice === '' || l < 0) return;
     setSaving(true);
     await createSalesInvoice(user, {
-      invoiceDate: new Date(invoiceDate).toISOString(),
+      invoiceDate: new Date().toISOString(),
       customerName,
       customerPhone,
       customerAddress,
@@ -68,6 +69,7 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
       weight: w,
       gramPrice: g,
       laborPrice: l,
+      paymentMethod,
     });
     setSaving(false);
     setOpenModal(false);
@@ -158,7 +160,18 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
                     {formatDateTime(inv.invoice_date)}
                   </td>
                   <td data-label="اسم الزبون" className="font-semibold text-[#1E242B]">
-                    {inv.customer_name}
+                    <div className="flex items-center gap-1.5">
+                      <span>{inv.customer_name}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          inv.payment_method === 'credit'
+                            ? 'bg-amber-50 text-amber-800'
+                            : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        {inv.payment_method === 'credit' ? 'آجل' : 'نقدي'}
+                      </span>
+                    </div>
                   </td>
                   <td data-label="الرقم والعنوان" className="text-xs text-[#475569]">
                     <div>{inv.customer_phone || '—'}</div>
@@ -205,15 +218,12 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
-                التاريخ (تلقائي)
+                التاريخ والوقت (تلقائي)
               </label>
-              <input
-                type="datetime-local"
-                required
-                value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
-                className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
-              />
+              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3 py-2 text-xs font-medium text-[#475569]">
+                <Clock className="h-4 w-4 shrink-0 text-[#9A6F08]" />
+                <span>{formatDateTime(autoNowPreview)}</span>
+              </div>
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
@@ -299,13 +309,30 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
           </div>
 
           {/* Live Preview */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm">
-            <span className="font-medium text-emerald-900">
-              الناتج ((سعر الغرام + سعر الأجور) × الوزن):
-            </span>
-            <span className="text-lg font-bold text-emerald-700">
-              {formatIQD(previewTotal)}
-            </span>
+          <div
+            className={`rounded-xl border px-4 py-3 text-sm ${
+              paymentMethod === 'credit'
+                ? 'border-amber-200 bg-amber-50 text-amber-950'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">
+                الناتج ((سعر الغرام + سعر الأجور) × الوزن):
+              </span>
+              <span
+                className={`text-lg font-bold ${
+                  paymentMethod === 'credit' ? 'text-amber-800' : 'text-emerald-700'
+                }`}
+              >
+                {formatIQD(previewTotal)}
+              </span>
+            </div>
+            {paymentMethod === 'credit' && (
+              <p className="mt-1 text-xs text-amber-800">
+                فاتورة آجل: يُخصم {formatGrams(w)} من صندوق الوزن، ويُسجّل المبلغ تلقائياً في المديونين (المطلوب لنا) ولا يُضاف للكاش إلا عند التسديد.
+              </p>
+            )}
           </div>
 
           <div>
@@ -319,6 +346,37 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
               placeholder="أي ملاحظات إضافية عن الفاتورة..."
               className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
             />
+          </div>
+
+          {/* Payment Method Toggle: نقدي / آجل */}
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
+              طريقة الدفع
+            </label>
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F5F1E8] p-1">
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('cash')}
+                className={`rounded-lg py-2 text-sm font-semibold transition ${
+                  paymentMethod === 'cash'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-[#475569] hover:text-[#1E242B]'
+                }`}
+              >
+                نقدي
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('credit')}
+                className={`rounded-lg py-2 text-sm font-semibold transition ${
+                  paymentMethod === 'credit'
+                    ? 'bg-[#9A6F08] text-white shadow-xs'
+                    : 'text-[#475569] hover:text-[#1E242B]'
+                }`}
+              >
+                آجل
+              </button>
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

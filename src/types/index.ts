@@ -46,6 +46,8 @@ export interface ExpenseCategory {
   created_at: string;
 }
 
+export type PaymentMethod = 'cash' | 'credit';
+
 export interface SalesInvoice {
   id: string;
   shop_id: string;
@@ -60,6 +62,7 @@ export interface SalesInvoice {
   gram_price: number;
   labor_price: number;
   total_amount: number; // (gram_price + labor_price) * weight
+  payment_method?: PaymentMethod;
   created_at: string;
 }
 
@@ -77,6 +80,7 @@ export interface ScrapInvoice {
   weight: number;
   gram_price: number;
   total_amount: number; // weight * gram_price
+  payment_method?: PaymentMethod;
   created_at: string;
 }
 
@@ -91,6 +95,7 @@ export interface MerchandiseInvoice {
   weight: number;
   labor_price: number;
   total_amount: number; // weight * labor_price
+  payment_method?: PaymentMethod;
   created_at: string;
 }
 
@@ -117,6 +122,8 @@ export type VaultSourceType =
   | 'expense'
   | 'debt_creditor'
   | 'debt_debtor'
+  | 'debt_payment_out'
+  | 'debt_payment_in'
   | 'manual_adjust'
   | 'reversal';
 
@@ -159,6 +166,21 @@ export interface DebtRecord {
   amount: number; // وزن بالغرام إذا ذهب، أو مبلغ بالدينار العراقي إذا كاش
   notes: string;
   debt_date: string;
+  affects_vault?: boolean; // false when created automatically from a credit invoice
+  source_invoice_id?: string | null;
+  created_by: string | null;
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface DebtPayment {
+  id: string;
+  shop_id: string;
+  party_id: string;
+  payment_type: DebtAssetType;
+  amount: number; // وزن بالغرام إذا ذهب، أو مبلغ بالدينار العراقي إذا كاش
+  notes: string;
+  payment_date: string;
   created_by: string | null;
   created_by_name: string;
   created_at: string;

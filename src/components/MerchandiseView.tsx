@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Package, Plus, Search, Trash2 } from 'lucide-react';
+import { Clock, Package, Plus, Search, Trash2 } from 'lucide-react';
 import {
   createMerchandiseInvoice,
   deleteMerchandiseInvoice,
@@ -10,9 +10,8 @@ import {
   formatDateTime,
   formatGrams,
   formatIQD,
-  getNowDateTimeLocal,
 } from '@/lib/format';
-import { MerchandiseInvoice, UserProfile } from '@/types';
+import { MerchandiseInvoice, PaymentMethod, UserProfile } from '@/types';
 import { ModalDialog } from './ui/ModalDialog';
 import { NumericInput } from './ui/NumericInput';
 
@@ -33,10 +32,11 @@ export function MerchandiseView({
   const [saving, setSaving] = useState(false);
 
   const [supplierName, setSupplierName] = useState('');
-  const [invoiceDate, setInvoiceDate] = useState(getNowDateTimeLocal());
+  const [autoNowPreview, setAutoNowPreview] = useState(() => new Date().toISOString());
   const [weight, setWeight] = useState('');
   const [laborPrice, setLaborPrice] = useState('');
   const [notes, setNotes] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
 
   const w = Number(weight) || 0;
   const l = Number(laborPrice) || 0;
@@ -45,10 +45,11 @@ export function MerchandiseView({
 
   const openNew = () => {
     setSupplierName('');
-    setInvoiceDate(getNowDateTimeLocal());
+    setAutoNowPreview(new Date().toISOString());
     setWeight('');
     setLaborPrice('');
     setNotes('');
+    setPaymentMethod('cash');
     setOpenModal(true);
   };
 
@@ -58,10 +59,11 @@ export function MerchandiseView({
     setSaving(true);
     await createMerchandiseInvoice(user, {
       supplierName: supplierName.trim() || 'بضاعة جديدة',
-      invoiceDate: new Date(invoiceDate).toISOString(),
+      invoiceDate: new Date().toISOString(),
       notes,
       weight: w,
       laborPrice: l,
+      paymentMethod,
     });
     setSaving(false);
     setOpenModal(false);
@@ -147,7 +149,18 @@ export function MerchandiseView({
                     {formatDateTime(inv.invoice_date)}
                   </td>
                   <td data-label="الاسم / المورد" className="font-semibold text-[#1E242B]">
-                    {inv.supplier_name}
+                    <div className="flex items-center gap-1.5">
+                      <span>{inv.supplier_name}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          inv.payment_method === 'credit'
+                            ? 'bg-amber-50 text-amber-800'
+                            : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        {inv.payment_method === 'credit' ? 'آجل' : 'نقدي'}
+                      </span>
+                    </div>
                   </td>
                   <td data-label="الوزن" className="text-[#64748B]">
                     {formatGrams(inv.weight)}
@@ -202,15 +215,12 @@ export function MerchandiseView({
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
-                التاريخ
+                التاريخ والوقت (تلقائي)
               </label>
-              <input
-                type="datetime-local"
-                required
-                value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
-                className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
-              />
+              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3 py-2 text-xs font-medium text-[#475569]">
+                <Clock className="h-4 w-4 shrink-0 text-[#9A6F08]" />
+                <span>{formatDateTime(autoNowPreview)}</span>
+              </div>
             </div>
           </div>
 
@@ -243,11 +253,20 @@ export function MerchandiseView({
 
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
             <div className="flex items-center justify-between font-bold">
-              <span>مبلغ الأجور (يُخصم من الكاش فقط):</span>
-              <span className="text-lg text-red-700">-{formatIQD(previewTotal)}</span>
+              <span>
+                {paymentMethod === 'credit'
+                  ? 'مبلغ الأجور (يُسجّل آجل في الدائنين):'
+                  : 'مبلغ الأجور (يُخصم من الكاش فقط):'}
+              </span>
+              <span className="text-lg text-red-700">
+                {paymentMethod === 'credit' ? '' : '-'}
+                {formatIQD(previewTotal)}
+              </span>
             </div>
             <p className="mt-1 text-xs opacity-80">
-              صندوق الوزن لن يتأثر بهذه الفاتورة.
+              {paymentMethod === 'credit'
+                ? 'فاتورة آجل: يُسجّل المبلغ في الدائنين (المطلوب علينا) ولا يُخصم من الكاش حتى التسديد.'
+                : 'صندوق الوزن لن يتأثر بهذه الفاتورة.'}
             </p>
           </div>
 
@@ -262,6 +281,37 @@ export function MerchandiseView({
               placeholder="تفاصيل البضاعة..."
               className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
             />
+          </div>
+
+          {/* Payment Method Toggle: نقدي / آجل */}
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
+              طريقة الدفع
+            </label>
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F5F1E8] p-1">
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('cash')}
+                className={`rounded-lg py-2 text-sm font-semibold transition ${
+                  paymentMethod === 'cash'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-[#475569] hover:text-[#1E242B]'
+                }`}
+              >
+                نقدي
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('credit')}
+                className={`rounded-lg py-2 text-sm font-semibold transition ${
+                  paymentMethod === 'credit'
+                    ? 'bg-[#9A6F08] text-white shadow-xs'
+                    : 'text-[#475569] hover:text-[#1E242B]'
+                }`}
+              >
+                آجل
+              </button>
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

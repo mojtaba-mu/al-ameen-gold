@@ -181,6 +181,7 @@ export default function HomePage() {
                   user={user}
                   parties={shopBundle.debtParties}
                   records={shopBundle.debtRecords}
+                  payments={shopBundle.debtPayments}
                   onRefresh={handleRefresh}
                 />
               )}

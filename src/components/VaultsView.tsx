@@ -182,12 +182,57 @@ export function VaultsView({
         </div>
       </div>
 
-      {/* Ledger Table */}
+      {/* Mobile Compact Single-Row Ledger */}
+      <div className="overflow-hidden rounded-2xl border border-[#E8E2D5] bg-white sm:hidden">
+        {vaultTxs.length === 0 ? (
+          <div className="py-10 text-center text-sm text-[#64748B]">
+            لا توجد حركات مسجلة في هذا الصندوق حتى الآن.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#F1ECE2]">
+            {vaultTxs.map((tx) => {
+              const isIn = tx.direction === 'in';
+              const formattedVal =
+                selectedVault === 'cash'
+                  ? formatIQD(tx.amount)
+                  : formatGrams(tx.amount);
+              return (
+                <div
+                  key={tx.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2.5 text-[11px]"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                    <span className="truncate font-bold text-[#1E242B]">
+                      {tx.party_name}
+                    </span>
+                    <span className="shrink-0 rounded bg-[#F5F1E8] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
+                      {getSourceTypeLabel(tx.source_type)}
+                    </span>
+                    <span className="shrink-0 text-[10px] text-[#64748B]">
+                      {formatDateTime(tx.tx_date)}
+                    </span>
+                  </div>
+                  <span
+                    className={`shrink-0 whitespace-nowrap font-bold ${
+                      isIn ? 'text-emerald-700' : 'text-red-700'
+                    }`}
+                  >
+                    {isIn ? '+' : '-'}
+                    {formattedVal}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop & Tablet Ledger Table (unchanged) */}
       <div
         tabIndex={0}
         role="region"
         aria-label="سجل حركات الصندوق"
-        className="table-wrapper"
+        className="table-wrapper hidden sm:block"
       >
         <table className="responsive-table">
           <thead>

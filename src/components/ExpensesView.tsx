@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, Plus, Search, Trash2, WalletCards } from 'lucide-react';
+import { Check, Clock, Plus, Search, Trash2, WalletCards } from 'lucide-react';
 import {
   createExpense,
   createExpenseCategory,
   deleteExpense,
 } from '@/lib/data-service';
-import { formatDateTime, formatIQD, getNowDateTimeLocal } from '@/lib/format';
+import { formatDateTime, formatIQD } from '@/lib/format';
 import { Expense, ExpenseCategory, UserProfile } from '@/types';
 import { ModalDialog } from './ui/ModalDialog';
 import { NumericInput } from './ui/NumericInput';
@@ -34,7 +34,7 @@ export function ExpensesView({
   const [notes, setNotes] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
   const [amount, setAmount] = useState('');
-  const [expenseDate, setExpenseDate] = useState(getNowDateTimeLocal());
+  const [autoNowPreview, setAutoNowPreview] = useState(() => new Date().toISOString());
 
   // Inline add new expense category
   const [addingCategory, setAddingCategory] = useState(false);
@@ -47,7 +47,7 @@ export function ExpensesView({
     setNotes('');
     setSelectedCategoryId(categories[0]?.id || '');
     setAmount('');
-    setExpenseDate(getNowDateTimeLocal());
+    setAutoNowPreview(new Date().toISOString());
     setAddingCategory(false);
     setNewCategoryName('');
     setCatError('');
@@ -80,7 +80,7 @@ export function ExpensesView({
       categoryId: cat.id,
       categoryName: cat.name,
       amount: numAmount,
-      expenseDate: new Date(expenseDate).toISOString(),
+      expenseDate: new Date().toISOString(),
     });
     setSaving(false);
     setOpenModal(false);
@@ -301,15 +301,12 @@ export function ExpensesView({
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
-                التاريخ *
+                التاريخ والوقت (تلقائي)
               </label>
-              <input
-                type="datetime-local"
-                required
-                value={expenseDate}
-                onChange={(e) => setExpenseDate(e.target.value)}
-                className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 text-sm outline-none focus:border-[#B8860B]"
-              />
+              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3.5 py-2.5 text-xs font-medium text-[#475569]">
+                <Clock className="h-4 w-4 shrink-0 text-[#9A6F08]" />
+                <span>{formatDateTime(autoNowPreview)}</span>
+              </div>
             </div>
           </div>
 

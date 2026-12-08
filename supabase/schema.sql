@@ -66,6 +66,7 @@ create table if not exists public.sales_invoices (
   gram_price numeric(18, 2) not null,
   labor_price numeric(18, 2) not null,
   total_amount numeric(18, 2) not null,
+  payment_method text not null default 'cash' check (payment_method in ('cash', 'credit')),
   created_at timestamptz not null default now()
 );
 
@@ -82,6 +83,7 @@ create table if not exists public.scrap_invoices (
   weight numeric(14, 3) not null,
   gram_price numeric(18, 2) not null,
   total_amount numeric(18, 2) not null,
+  payment_method text not null default 'cash' check (payment_method in ('cash', 'credit')),
   created_at timestamptz not null default now()
 );
 
@@ -97,6 +99,7 @@ create table if not exists public.merchandise_invoices (
   weight numeric(14, 3) not null,
   labor_price numeric(18, 2) not null,
   total_amount numeric(18, 2) not null,
+  payment_method text not null default 'cash' check (payment_method in ('cash', 'credit')),
   created_at timestamptz not null default now()
 );
 
@@ -123,7 +126,7 @@ create table if not exists public.vault_transactions (
   amount numeric(18, 3) not null,
   balance_after numeric(18, 3) not null,
   source_type text not null check (
-    source_type in ('sale', 'scrap_sell', 'scrap_buy', 'merchandise', 'expense', 'debt_creditor', 'debt_debtor', 'manual_adjust', 'reversal')
+    source_type in ('sale', 'scrap_sell', 'scrap_buy', 'merchandise', 'expense', 'debt_creditor', 'debt_debtor', 'debt_payment_out', 'debt_payment_in', 'manual_adjust', 'reversal')
   ),
   source_id uuid,
   party_name text not null,
@@ -155,6 +158,22 @@ create table if not exists public.debt_records (
   amount numeric(18, 3) not null,
   notes text default '',
   debt_date timestamptz not null default now(),
+  affects_vault boolean not null default true,
+  source_invoice_id uuid,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_by_name text default '',
+  created_at timestamptz not null default now()
+);
+
+-- 11. سجل التسديد والاستلام للديون
+create table if not exists public.debt_payments (
+  id uuid primary key default gen_random_uuid(),
+  shop_id uuid not null references public.shops(id) on delete cascade,
+  party_id uuid not null references public.debt_parties(id) on delete cascade,
+  payment_type text not null check (payment_type in ('gold', 'cash')),
+  amount numeric(18, 3) not null,
+  notes text default '',
+  payment_date timestamptz not null default now(),
   created_by uuid references public.profiles(id) on delete set null,
   created_by_name text default '',
   created_at timestamptz not null default now()
@@ -169,6 +188,7 @@ create index if not exists idx_expenses_shop_date on public.expenses(shop_id, ex
 create index if not exists idx_vault_tx_shop_type on public.vault_transactions(shop_id, vault_type, tx_date desc);
 create index if not exists idx_debt_parties_shop_type on public.debt_parties(shop_id, party_type, created_at desc);
 create index if not exists idx_debt_records_party_date on public.debt_records(shop_id, party_id, debt_date desc);
+create index if not exists idx_debt_payments_party_date on public.debt_payments(shop_id, party_id, payment_date desc);
 
 -- ============================================================================
 -- دوال مساعدة لأمان الصفوف (Row Level Security - RLS)
@@ -205,6 +225,7 @@ alter table public.expenses enable row level security;
 alter table public.vault_transactions enable row level security;
 alter table public.debt_parties enable row level security;
 alter table public.debt_records enable row level security;
+alter table public.debt_payments enable row level security;
 
 -- سياسات جدول المحلات
 create policy "shops_select_own_or_super" on public.shops
@@ -268,5 +289,9 @@ create policy "debt_parties_shop_isolation" on public.debt_parties
   with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
 
 create policy "debt_records_shop_isolation" on public.debt_records
+  for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
+  with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
+
+create policy "debt_payments_shop_isolation" on public.debt_payments
   for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
   with check (public.is_super_admin() or shop_id = public.current_user_shop_id());

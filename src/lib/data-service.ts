@@ -2,10 +2,12 @@ import {
   DebtAssetType,
   DebtParty,
   DebtPartyType,
+  DebtPayment,
   DebtRecord,
   Expense,
   ExpenseCategory,
   MerchandiseInvoice,
+  PaymentMethod,
   SalesInvoice,
   ScrapInvoice,
   ScrapOperationType,
@@ -34,6 +36,7 @@ interface LocalDatabase {
   vault_transactions: VaultTransaction[];
   debt_parties: DebtParty[];
   debt_records: DebtRecord[];
+  debt_payments: DebtPayment[];
 }
 
 export interface ShopBundle {
@@ -47,6 +50,7 @@ export interface ShopBundle {
   vaultTransactions: VaultTransaction[];
   debtParties: DebtParty[];
   debtRecords: DebtRecord[];
+  debtPayments: DebtPayment[];
 }
 
 export interface SuperAdminBundle {
@@ -216,6 +220,7 @@ function createSeedDatabase(): LocalDatabase {
     ],
     debt_parties: [],
     debt_records: [],
+    debt_payments: [],
   };
 }
 
@@ -240,6 +245,7 @@ function readLocalDB(): LocalDatabase {
       vault_transactions: parsed.vault_transactions || [],
       debt_parties: parsed.debt_parties || [],
       debt_records: parsed.debt_records || [],
+      debt_payments: parsed.debt_payments || [],
     };
   } catch {
     const seed = createSeedDatabase();
@@ -611,6 +617,7 @@ export async function getShopBundle(shopId: string): Promise<ShopBundle | null> 
       txRes,
       debtPartiesRes,
       debtRecordsRes,
+      debtPaymentsRes,
     ] = await Promise.all([
       sb.from('shops').select('*').eq('id', shopId).single(),
       sb.from('profiles').select('*').eq('shop_id', shopId).order('created_at', { ascending: false }),
@@ -622,6 +629,7 @@ export async function getShopBundle(shopId: string): Promise<ShopBundle | null> 
       sb.from('vault_transactions').select('*').eq('shop_id', shopId).order('tx_date', { ascending: false }),
       sb.from('debt_parties').select('*').eq('shop_id', shopId).order('created_at', { ascending: false }),
       sb.from('debt_records').select('*').eq('shop_id', shopId).order('debt_date', { ascending: false }),
+      sb.from('debt_payments').select('*').eq('shop_id', shopId).order('payment_date', { ascending: false }),
     ]);
 
     if (!shopRes.data) return null;
@@ -666,6 +674,10 @@ export async function getShopBundle(shopId: string): Promise<ShopBundle | null> 
         ...r,
         amount: Number(r.amount),
       })),
+      debtPayments: ((debtPaymentsRes.data || []) as DebtPayment[]).map((p) => ({
+        ...p,
+        amount: Number(p.amount),
+      })),
     };
   }
 
@@ -683,6 +695,7 @@ export async function getShopBundle(shopId: string): Promise<ShopBundle | null> 
     vaultTransactions: db.vault_transactions.filter((t) => t.shop_id === shopId),
     debtParties: db.debt_parties.filter((p) => p.shop_id === shopId),
     debtRecords: db.debt_records.filter((r) => r.shop_id === shopId),
+    debtPayments: db.debt_payments.filter((p) => p.shop_id === shopId),
   };
 }
 
@@ -877,7 +890,13 @@ async function recordVaultMovement(params: {
     };
     const { error: txErr } = await sb.from('vault_transactions').insert(txPayload);
     // Fallback if older Supabase DB hasn't updated source_type CHECK constraint yet
-    if (txErr && (params.sourceType === 'debt_creditor' || params.sourceType === 'debt_debtor')) {
+    if (
+      txErr &&
+      (params.sourceType === 'debt_creditor' ||
+        params.sourceType === 'debt_debtor' ||
+        params.sourceType === 'debt_payment_out' ||
+        params.sourceType === 'debt_payment_in')
+    ) {
       await sb.from('vault_transactions').insert({
         ...txPayload,
         source_type: 'manual_adjust',
@@ -939,7 +958,8 @@ export async function adjustVaultBalance(params: {
 // ============================================================================
 // 1. فواتير البيع (Sales Invoices)
 // المعادلة المعتمدة: (سعر الغرام + سعر الأجور) × الوزن بالغرام
-// الأثر: يزيد صندوق الكاش + يقل صندوق الوزن
+// نقدي: يزيد صندوق الكاش + يقل صندوق الوزن
+// آجل: يقل صندوق الوزن فقط + يُسجل المبلغ تلقائياً في المديونين (المطلوب لنا)
 // ============================================================================
 
 export async function createSalesInvoice(
@@ -953,110 +973,112 @@ export async function createSalesInvoice(
     weight: number;
     gramPrice: number;
     laborPrice: number;
+    paymentMethod?: PaymentMethod;
   }
 ): Promise<void> {
   if (!user.shop_id) return;
   const totalAmount = round2((payload.gramPrice + payload.laborPrice) * payload.weight);
+  const paymentMethod: PaymentMethod = payload.paymentMethod || 'cash';
   const id = uid();
   const now = new Date().toISOString();
 
+  let savedId = id;
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
-    const { data } = await sb
+    const baseInsert = {
+      shop_id: user.shop_id,
+      created_by: user.id,
+      created_by_name: user.full_name,
+      invoice_date: payload.invoiceDate,
+      customer_name: payload.customerName.trim(),
+      customer_phone: payload.customerPhone.trim(),
+      customer_address: payload.customerAddress.trim(),
+      notes: payload.notes.trim(),
+      weight: round3(payload.weight),
+      gram_price: round2(payload.gramPrice),
+      labor_price: round2(payload.laborPrice),
+      total_amount: totalAmount,
+    };
+    const firstRes = await sb
       .from('sales_invoices')
-      .insert({
-        shop_id: user.shop_id,
-        created_by: user.id,
-        created_by_name: user.full_name,
-        invoice_date: payload.invoiceDate,
-        customer_name: payload.customerName.trim(),
-        customer_phone: payload.customerPhone.trim(),
-        customer_address: payload.customerAddress.trim(),
-        notes: payload.notes.trim(),
-        weight: round3(payload.weight),
-        gram_price: round2(payload.gramPrice),
-        labor_price: round2(payload.laborPrice),
-        total_amount: totalAmount,
-      })
+      .insert({ ...baseInsert, payment_method: paymentMethod })
       .select()
       .single();
-
-    const invoiceId = data?.id || null;
-    await recordVaultMovement({
-      shopId: user.shop_id,
-      vaultType: 'cash',
-      direction: 'in',
-      amount: totalAmount,
-      sourceType: 'sale',
-      sourceId: invoiceId,
-      partyName: payload.customerName.trim(),
-      notes: payload.notes.trim() || `فاتورة بيع (${formatNumber(payload.weight)} غم)`,
-      txDate: payload.invoiceDate,
-      createdByName: user.full_name,
+    let data = firstRes.data;
+    if (firstRes.error) {
+      ({ data } = await sb.from('sales_invoices').insert(baseInsert).select().single());
+    }
+    savedId = data?.id || id;
+  } else {
+    const db = readLocalDB();
+    db.sales_invoices.unshift({
+      id,
+      shop_id: user.shop_id,
+      created_by: user.id,
+      created_by_name: user.full_name,
+      invoice_date: payload.invoiceDate,
+      customer_name: payload.customerName.trim(),
+      customer_phone: payload.customerPhone.trim(),
+      customer_address: payload.customerAddress.trim(),
+      notes: payload.notes.trim(),
+      weight: round3(payload.weight),
+      gram_price: round2(payload.gramPrice),
+      labor_price: round2(payload.laborPrice),
+      total_amount: totalAmount,
+      payment_method: paymentMethod,
+      created_at: now,
     });
-    await recordVaultMovement({
-      shopId: user.shop_id,
-      vaultType: 'gold',
-      direction: 'out',
-      amount: round3(payload.weight),
-      sourceType: 'sale',
-      sourceId: invoiceId,
-      partyName: payload.customerName.trim(),
-      notes: payload.notes.trim() || 'مبيعات ذهب للزبون',
-      txDate: payload.invoiceDate,
-      createdByName: user.full_name,
-    });
-    return;
+    writeLocalDB(db);
   }
 
-  const db = readLocalDB();
-  db.sales_invoices.unshift({
-    id,
-    shop_id: user.shop_id,
-    created_by: user.id,
-    created_by_name: user.full_name,
-    invoice_date: payload.invoiceDate,
-    customer_name: payload.customerName.trim(),
-    customer_phone: payload.customerPhone.trim(),
-    customer_address: payload.customerAddress.trim(),
-    notes: payload.notes.trim(),
-    weight: round3(payload.weight),
-    gram_price: round2(payload.gramPrice),
-    labor_price: round2(payload.laborPrice),
-    total_amount: totalAmount,
-    created_at: now,
-  });
-  writeLocalDB(db);
-
-  await recordVaultMovement({
-    shopId: user.shop_id,
-    vaultType: 'cash',
-    direction: 'in',
-    amount: totalAmount,
-    sourceType: 'sale',
-    sourceId: id,
-    partyName: payload.customerName.trim(),
-    notes: payload.notes.trim() || `فاتورة بيع (${payload.weight} غم)`,
-    txDate: payload.invoiceDate,
-    createdByName: user.full_name,
-  });
+  // Always deduct gold weight from gold vault
   await recordVaultMovement({
     shopId: user.shop_id,
     vaultType: 'gold',
     direction: 'out',
     amount: round3(payload.weight),
     sourceType: 'sale',
-    sourceId: id,
+    sourceId: savedId,
     partyName: payload.customerName.trim(),
-    notes: payload.notes.trim() || 'مبيعات ذهب للزبون',
+    notes:
+      payload.notes.trim() ||
+      (paymentMethod === 'credit' ? 'مبيعات ذهب آجل للزبون' : 'مبيعات ذهب للزبون'),
     txDate: payload.invoiceDate,
     createdByName: user.full_name,
   });
+
+  if (paymentMethod === 'cash') {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: 'in',
+      amount: totalAmount,
+      sourceType: 'sale',
+      sourceId: savedId,
+      partyName: payload.customerName.trim(),
+      notes: payload.notes.trim() || `فاتورة بيع (${formatNumber(payload.weight)} غم)`,
+      txDate: payload.invoiceDate,
+      createdByName: user.full_name,
+    });
+  } else {
+    await createAutoCreditDebt(user, {
+      partyType: 'debtor',
+      partyName: payload.customerName.trim(),
+      partyPhone: payload.customerPhone.trim(),
+      amount: totalAmount,
+      notes:
+        payload.notes.trim() ||
+        `فاتورة بيع آجل (${formatNumber(payload.weight)} غم)`,
+      debtDate: payload.invoiceDate,
+      sourceInvoiceId: savedId,
+    });
+  }
 }
 
 export async function deleteSalesInvoice(user: UserProfile, invoice: SalesInvoice): Promise<void> {
   if (!user.shop_id) return;
   const now = new Date().toISOString();
+  const isCredit = invoice.payment_method === 'credit';
 
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
@@ -1067,19 +1089,23 @@ export async function deleteSalesInvoice(user: UserProfile, invoice: SalesInvoic
     writeLocalDB(db);
   }
 
-  // Reverse cash (+) -> (-) and gold (-) -> (+)
-  await recordVaultMovement({
-    shopId: user.shop_id,
-    vaultType: 'cash',
-    direction: 'out',
-    amount: invoice.total_amount,
-    sourceType: 'reversal',
-    sourceId: invoice.id,
-    partyName: invoice.customer_name,
-    notes: `عكس قيد حذف فاتورة بيع (${formatNumber(invoice.weight)} غم)`,
-    txDate: now,
-    createdByName: user.full_name,
-  });
+  if (!isCredit) {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: 'out',
+      amount: invoice.total_amount,
+      sourceType: 'reversal',
+      sourceId: invoice.id,
+      partyName: invoice.customer_name,
+      notes: `عكس قيد حذف فاتورة بيع (${formatNumber(invoice.weight)} غم)`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  } else {
+    await deleteAutoCreditDebtByInvoiceId(user, invoice.id);
+  }
+
   await recordVaultMovement({
     shopId: user.shop_id,
     vaultType: 'gold',
@@ -1096,7 +1122,8 @@ export async function deleteSalesInvoice(user: UserProfile, invoice: SalesInvoic
 
 // ============================================================================
 // 2. فواتير الكسر (Scrap Invoices)
-// بيع: يزداد الكاش + يقل الوزن | شراء: يقل الكاش + يزداد الوزن
+// نقدي: بيع (يزداد الكاش + يقل الوزن) | شراء (يقل الكاش + يزداد الوزن)
+// آجل: الوزن يتأثر فقط والمبلغ يُسجل في المديونين (بيع) أو الدائنين (شراء)
 // ============================================================================
 
 export async function createScrapInvoice(
@@ -1108,10 +1135,12 @@ export async function createScrapInvoice(
     notes: string;
     weight: number;
     gramPrice: number;
+    paymentMethod?: PaymentMethod;
   }
 ): Promise<void> {
   if (!user.shop_id) return;
   const totalAmount = round2(payload.weight * payload.gramPrice);
+  const paymentMethod: PaymentMethod = payload.paymentMethod || 'cash';
   const id = uid();
   const now = new Date().toISOString();
   const isSell = payload.operationType === 'sell';
@@ -1120,22 +1149,27 @@ export async function createScrapInvoice(
   let savedId = id;
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
-    const { data } = await sb
+    const baseInsert = {
+      shop_id: user.shop_id,
+      created_by: user.id,
+      created_by_name: user.full_name,
+      operation_type: payload.operationType,
+      party_name: payload.partyName.trim(),
+      invoice_date: payload.invoiceDate,
+      notes: payload.notes.trim(),
+      weight: round3(payload.weight),
+      gram_price: round2(payload.gramPrice),
+      total_amount: totalAmount,
+    };
+    const firstRes = await sb
       .from('scrap_invoices')
-      .insert({
-        shop_id: user.shop_id,
-        created_by: user.id,
-        created_by_name: user.full_name,
-        operation_type: payload.operationType,
-        party_name: payload.partyName.trim(),
-        invoice_date: payload.invoiceDate,
-        notes: payload.notes.trim(),
-        weight: round3(payload.weight),
-        gram_price: round2(payload.gramPrice),
-        total_amount: totalAmount,
-      })
+      .insert({ ...baseInsert, payment_method: paymentMethod })
       .select()
       .single();
+    let data = firstRes.data;
+    if (firstRes.error) {
+      ({ data } = await sb.from('scrap_invoices').insert(baseInsert).select().single());
+    }
     savedId = data?.id || id;
   } else {
     const db = readLocalDB();
@@ -1151,24 +1185,13 @@ export async function createScrapInvoice(
       weight: round3(payload.weight),
       gram_price: round2(payload.gramPrice),
       total_amount: totalAmount,
+      payment_method: paymentMethod,
       created_at: now,
     });
     writeLocalDB(db);
   }
 
-  await recordVaultMovement({
-    shopId: user.shop_id,
-    vaultType: 'cash',
-    direction: isSell ? 'in' : 'out',
-    amount: totalAmount,
-    sourceType,
-    sourceId: savedId,
-    partyName: payload.partyName.trim(),
-    notes: payload.notes.trim() || (isSell ? 'كسر بيع لصايغ' : 'كسر شراء من صايغ'),
-    txDate: payload.invoiceDate,
-    createdByName: user.full_name,
-  });
-
+  // Always update gold vault
   await recordVaultMovement({
     shopId: user.shop_id,
     vaultType: 'gold',
@@ -1181,12 +1204,40 @@ export async function createScrapInvoice(
     txDate: payload.invoiceDate,
     createdByName: user.full_name,
   });
+
+  if (paymentMethod === 'cash') {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: isSell ? 'in' : 'out',
+      amount: totalAmount,
+      sourceType,
+      sourceId: savedId,
+      partyName: payload.partyName.trim(),
+      notes: payload.notes.trim() || (isSell ? 'كسر بيع لصايغ' : 'كسر شراء من صايغ'),
+      txDate: payload.invoiceDate,
+      createdByName: user.full_name,
+    });
+  } else {
+    await createAutoCreditDebt(user, {
+      partyType: isSell ? 'debtor' : 'creditor',
+      partyName: payload.partyName.trim(),
+      partyPhone: '',
+      amount: totalAmount,
+      notes:
+        payload.notes.trim() ||
+        `فاتورة كسر ${isSell ? 'بيع' : 'شراء'} آجل (${formatNumber(payload.weight)} غم)`,
+      debtDate: payload.invoiceDate,
+      sourceInvoiceId: savedId,
+    });
+  }
 }
 
 export async function deleteScrapInvoice(user: UserProfile, invoice: ScrapInvoice): Promise<void> {
   if (!user.shop_id) return;
   const now = new Date().toISOString();
   const isSell = invoice.operation_type === 'sell';
+  const isCredit = invoice.payment_method === 'credit';
 
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
@@ -1197,18 +1248,23 @@ export async function deleteScrapInvoice(user: UserProfile, invoice: ScrapInvoic
     writeLocalDB(db);
   }
 
-  await recordVaultMovement({
-    shopId: user.shop_id,
-    vaultType: 'cash',
-    direction: isSell ? 'out' : 'in',
-    amount: invoice.total_amount,
-    sourceType: 'reversal',
-    sourceId: invoice.id,
-    partyName: invoice.party_name,
-    notes: `عكس قيد حذف فاتورة كسر (${isSell ? 'بيع' : 'شراء'})`,
-    txDate: now,
-    createdByName: user.full_name,
-  });
+  if (!isCredit) {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: isSell ? 'out' : 'in',
+      amount: invoice.total_amount,
+      sourceType: 'reversal',
+      sourceId: invoice.id,
+      partyName: invoice.party_name,
+      notes: `عكس قيد حذف فاتورة كسر (${isSell ? 'بيع' : 'شراء'})`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  } else {
+    await deleteAutoCreditDebtByInvoiceId(user, invoice.id);
+  }
+
   await recordVaultMovement({
     shopId: user.shop_id,
     vaultType: 'gold',
@@ -1225,7 +1281,8 @@ export async function deleteScrapInvoice(user: UserProfile, invoice: ScrapInvoic
 
 // ============================================================================
 // 3. فواتير البضاعة (Merchandise Invoices)
-// الوزن × سعر الأجور = ينقص من الكاش فقط (لا يمس صندوق الذهب)
+// نقدي: الوزن × سعر الأجور = ينقص من الكاش فقط (لا يمس صندوق الذهب)
+// آجل: يُسجل المبلغ تلقائياً في الدائنين (المطلوب علينا) دون خصم من الكاش
 // ============================================================================
 
 export async function createMerchandiseInvoice(
@@ -1236,31 +1293,39 @@ export async function createMerchandiseInvoice(
     notes: string;
     weight: number;
     laborPrice: number;
+    paymentMethod?: PaymentMethod;
   }
 ): Promise<void> {
   if (!user.shop_id) return;
   const totalAmount = round2(payload.weight * payload.laborPrice);
+  const paymentMethod: PaymentMethod = payload.paymentMethod || 'cash';
   const id = uid();
   const now = new Date().toISOString();
+  const cleanSupplier = payload.supplierName.trim() || 'فاتورة بضاعة';
 
   let savedId = id;
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
-    const { data } = await sb
+    const baseInsert = {
+      shop_id: user.shop_id,
+      created_by: user.id,
+      created_by_name: user.full_name,
+      supplier_name: cleanSupplier,
+      invoice_date: payload.invoiceDate,
+      notes: payload.notes.trim(),
+      weight: round3(payload.weight),
+      labor_price: round2(payload.laborPrice),
+      total_amount: totalAmount,
+    };
+    const firstRes = await sb
       .from('merchandise_invoices')
-      .insert({
-        shop_id: user.shop_id,
-        created_by: user.id,
-        created_by_name: user.full_name,
-        supplier_name: payload.supplierName.trim() || 'فاتورة بضاعة',
-        invoice_date: payload.invoiceDate,
-        notes: payload.notes.trim(),
-        weight: round3(payload.weight),
-        labor_price: round2(payload.laborPrice),
-        total_amount: totalAmount,
-      })
+      .insert({ ...baseInsert, payment_method: paymentMethod })
       .select()
       .single();
+    let data = firstRes.data;
+    if (firstRes.error) {
+      ({ data } = await sb.from('merchandise_invoices').insert(baseInsert).select().single());
+    }
     savedId = data?.id || id;
   } else {
     const db = readLocalDB();
@@ -1269,30 +1334,46 @@ export async function createMerchandiseInvoice(
       shop_id: user.shop_id,
       created_by: user.id,
       created_by_name: user.full_name,
-      supplier_name: payload.supplierName.trim() || 'فاتورة بضاعة',
+      supplier_name: cleanSupplier,
       invoice_date: payload.invoiceDate,
       notes: payload.notes.trim(),
       weight: round3(payload.weight),
       labor_price: round2(payload.laborPrice),
       total_amount: totalAmount,
+      payment_method: paymentMethod,
       created_at: now,
     });
     writeLocalDB(db);
   }
 
-  // Cash ONLY (no gold vault impact)
-  await recordVaultMovement({
-    shopId: user.shop_id,
-    vaultType: 'cash',
-    direction: 'out',
-    amount: totalAmount,
-    sourceType: 'merchandise',
-    sourceId: savedId,
-    partyName: payload.supplierName.trim() || 'فاتورة بضاعة',
-    notes: payload.notes.trim() || `أجور بضاعة (${formatNumber(payload.weight)} غم × ${formatNumber(payload.laborPrice)})`,
-    txDate: payload.invoiceDate,
-    createdByName: user.full_name,
-  });
+  if (paymentMethod === 'cash') {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: 'out',
+      amount: totalAmount,
+      sourceType: 'merchandise',
+      sourceId: savedId,
+      partyName: cleanSupplier,
+      notes:
+        payload.notes.trim() ||
+        `أجور بضاعة (${formatNumber(payload.weight)} غم × ${formatNumber(payload.laborPrice)})`,
+      txDate: payload.invoiceDate,
+      createdByName: user.full_name,
+    });
+  } else {
+    await createAutoCreditDebt(user, {
+      partyType: 'creditor',
+      partyName: cleanSupplier,
+      partyPhone: '',
+      amount: totalAmount,
+      notes:
+        payload.notes.trim() ||
+        `فاتورة بضاعة آجل (${formatNumber(payload.weight)} غم × ${formatNumber(payload.laborPrice)})`,
+      debtDate: payload.invoiceDate,
+      sourceInvoiceId: savedId,
+    });
+  }
 }
 
 export async function deleteMerchandiseInvoice(
@@ -1301,6 +1382,7 @@ export async function deleteMerchandiseInvoice(
 ): Promise<void> {
   if (!user.shop_id) return;
   const now = new Date().toISOString();
+  const isCredit = invoice.payment_method === 'credit';
 
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
@@ -1311,18 +1393,22 @@ export async function deleteMerchandiseInvoice(
     writeLocalDB(db);
   }
 
-  await recordVaultMovement({
-    shopId: user.shop_id,
-    vaultType: 'cash',
-    direction: 'in',
-    amount: invoice.total_amount,
-    sourceType: 'reversal',
-    sourceId: invoice.id,
-    partyName: invoice.supplier_name,
-    notes: `استرجاع مبلغ بعد حذف فاتورة بضاعة`,
-    txDate: now,
-    createdByName: user.full_name,
-  });
+  if (!isCredit) {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: 'in',
+      amount: invoice.total_amount,
+      sourceType: 'reversal',
+      sourceId: invoice.id,
+      partyName: invoice.supplier_name,
+      notes: `استرجاع مبلغ بعد حذف فاتورة بضاعة`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  } else {
+    await deleteAutoCreditDebtByInvoiceId(user, invoice.id);
+  }
 }
 
 // ============================================================================
@@ -1461,8 +1547,138 @@ export async function deleteExpense(user: UserProfile, expense: Expense): Promis
 }
 
 // ============================================================================
-// 5. الدائنون والمديونون (Creditors & Debtors)
+// 5. الدائنون والمديونون وسجل التسديد (Creditors, Debtors & Payments)
 // ============================================================================
+
+async function findOrCreateDebtParty(
+  user: UserProfile,
+  partyType: DebtPartyType,
+  name: string,
+  phone: string
+): Promise<DebtParty | null> {
+  if (!user.shop_id) return null;
+  const cleanName = name.trim();
+  if (!cleanName) return null;
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data: existing } = await sb
+      .from('debt_parties')
+      .select('*')
+      .eq('shop_id', user.shop_id)
+      .eq('party_type', partyType)
+      .ilike('name', cleanName)
+      .limit(1);
+    if (existing && existing.length > 0) {
+      return existing[0] as DebtParty;
+    }
+    const created = await createDebtParty(user, {
+      partyType,
+      name: cleanName,
+      phone,
+      notes: '',
+    });
+    return created.party || null;
+  }
+
+  const db = readLocalDB();
+  const existing = db.debt_parties.find(
+    (p) =>
+      p.shop_id === user.shop_id &&
+      p.party_type === partyType &&
+      p.name.trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (existing) return existing;
+
+  const created = await createDebtParty(user, {
+    partyType,
+    name: cleanName,
+    phone,
+    notes: '',
+  });
+  return created.party || null;
+}
+
+async function createAutoCreditDebt(
+  user: UserProfile,
+  payload: {
+    partyType: DebtPartyType;
+    partyName: string;
+    partyPhone: string;
+    amount: number;
+    notes: string;
+    debtDate: string;
+    sourceInvoiceId: string;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const party = await findOrCreateDebtParty(
+    user,
+    payload.partyType,
+    payload.partyName,
+    payload.partyPhone
+  );
+  if (!party) return;
+
+  const id = uid();
+  const now = new Date().toISOString();
+  const cleanAmount = round2(payload.amount);
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const baseInsert = {
+      shop_id: user.shop_id,
+      party_id: party.id,
+      debt_type: 'cash',
+      amount: cleanAmount,
+      notes: payload.notes,
+      debt_date: payload.debtDate,
+      created_by: user.id,
+      created_by_name: user.full_name,
+    };
+    const { error } = await sb.from('debt_records').insert({
+      ...baseInsert,
+      affects_vault: false,
+      source_invoice_id: payload.sourceInvoiceId,
+    });
+    if (error) {
+      await sb.from('debt_records').insert(baseInsert);
+    }
+    return;
+  }
+
+  const db = readLocalDB();
+  db.debt_records.unshift({
+    id,
+    shop_id: user.shop_id,
+    party_id: party.id,
+    debt_type: 'cash',
+    amount: cleanAmount,
+    notes: payload.notes,
+    debt_date: payload.debtDate,
+    affects_vault: false,
+    source_invoice_id: payload.sourceInvoiceId,
+    created_by: user.id,
+    created_by_name: user.full_name,
+    created_at: now,
+  });
+  writeLocalDB(db);
+}
+
+async function deleteAutoCreditDebtByInvoiceId(
+  user: UserProfile,
+  invoiceId: string
+): Promise<void> {
+  if (!user.shop_id) return;
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('debt_records').delete().eq('source_invoice_id', invoiceId);
+    return;
+  }
+  const db = readLocalDB();
+  db.debt_records = db.debt_records.filter((r) => r.source_invoice_id !== invoiceId);
+  writeLocalDB(db);
+}
 
 export async function createDebtParty(
   user: UserProfile,
@@ -1518,10 +1734,49 @@ export async function createDebtParty(
   return { party: newParty };
 }
 
+export async function updateDebtParty(
+  user: UserProfile,
+  partyId: string,
+  payload: {
+    name: string;
+    phone: string;
+    notes: string;
+  }
+): Promise<{ error?: string }> {
+  if (!user.shop_id) return { error: 'لا يوجد محل مرتبط بالحساب.' };
+  const cleanName = payload.name.trim();
+  if (!cleanName) return { error: 'يرجى إدخال الاسم.' };
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { error } = await sb
+      .from('debt_parties')
+      .update({
+        name: cleanName,
+        phone: payload.phone.trim(),
+        notes: payload.notes.trim(),
+      })
+      .eq('id', partyId);
+    if (error) return { error: error.message };
+    return {};
+  }
+
+  const db = readLocalDB();
+  const target = db.debt_parties.find((p) => p.id === partyId);
+  if (target) {
+    target.name = cleanName;
+    target.phone = payload.phone.trim();
+    target.notes = payload.notes.trim();
+    writeLocalDB(db);
+  }
+  return {};
+}
+
 export async function deleteDebtParty(
   user: UserProfile,
   party: DebtParty,
-  partyRecords: DebtRecord[]
+  partyRecords: DebtRecord[],
+  partyPayments: DebtPayment[] = []
 ): Promise<void> {
   if (!user.shop_id) return;
   const now = new Date().toISOString();
@@ -1534,11 +1789,13 @@ export async function deleteDebtParty(
     const db = readLocalDB();
     db.debt_parties = db.debt_parties.filter((p) => p.id !== party.id);
     db.debt_records = db.debt_records.filter((r) => r.party_id !== party.id);
+    db.debt_payments = db.debt_payments.filter((p) => p.party_id !== party.id);
     writeLocalDB(db);
   }
 
-  // Reverse vault movements for all deleted debt records of this party
+  // Reverse vault movements for debt records that affected the vault
   for (const rec of partyRecords) {
+    if (rec.affects_vault === false) continue;
     await recordVaultMovement({
       shopId: user.shop_id,
       vaultType: rec.debt_type,
@@ -1552,6 +1809,22 @@ export async function deleteDebtParty(
           ? `${formatNumber(rec.amount)} غم`
           : `${formatNumber(rec.amount)} د.ع`
       })`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  }
+
+  // Reverse vault movements for payments/receipts
+  for (const pay of partyPayments) {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: pay.payment_type,
+      direction: isCreditor ? 'in' : 'out',
+      amount: pay.amount,
+      sourceType: 'reversal',
+      sourceId: pay.id,
+      partyName: party.name,
+      notes: `عكس ${isCreditor ? 'تسديد دفعة' : 'استلام دفعة'} بعد حذف الحساب`,
       txDate: now,
       createdByName: user.full_name,
     });
@@ -1578,20 +1851,25 @@ export async function createDebtRecord(
   let savedId = id;
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
-    const { data } = await sb
+    const baseInsert = {
+      shop_id: user.shop_id,
+      party_id: payload.party.id,
+      debt_type: payload.debtType,
+      amount: cleanAmount,
+      notes: payload.notes.trim(),
+      debt_date: payload.debtDate,
+      created_by: user.id,
+      created_by_name: user.full_name,
+    };
+    const firstRes = await sb
       .from('debt_records')
-      .insert({
-        shop_id: user.shop_id,
-        party_id: payload.party.id,
-        debt_type: payload.debtType,
-        amount: cleanAmount,
-        notes: payload.notes.trim(),
-        debt_date: payload.debtDate,
-        created_by: user.id,
-        created_by_name: user.full_name,
-      })
+      .insert({ ...baseInsert, affects_vault: true })
       .select()
       .single();
+    let data = firstRes.data;
+    if (firstRes.error) {
+      ({ data } = await sb.from('debt_records').insert(baseInsert).select().single());
+    }
     savedId = data?.id || id;
   } else {
     const db = readLocalDB();
@@ -1603,6 +1881,7 @@ export async function createDebtRecord(
       amount: cleanAmount,
       notes: payload.notes.trim(),
       debt_date: payload.debtDate,
+      affects_vault: true,
       created_by: user.id,
       created_by_name: user.full_name,
       created_at: now,
@@ -1630,6 +1909,101 @@ export async function createDebtRecord(
   });
 }
 
+export async function updateDebtRecord(
+  user: UserProfile,
+  party: DebtParty,
+  oldRecord: DebtRecord,
+  payload: {
+    debtType: DebtAssetType;
+    amount: number;
+    notes: string;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+  const isCreditor = party.party_type === 'creditor';
+  const cleanAmount =
+    payload.debtType === 'gold' ? round3(payload.amount) : round2(payload.amount);
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb
+      .from('debt_records')
+      .update({
+        debt_type: payload.debtType,
+        amount: cleanAmount,
+        notes: payload.notes.trim(),
+      })
+      .eq('id', oldRecord.id);
+  } else {
+    const db = readLocalDB();
+    const target = db.debt_records.find((r) => r.id === oldRecord.id);
+    if (target) {
+      target.debt_type = payload.debtType;
+      target.amount = cleanAmount;
+      target.notes = payload.notes.trim();
+      writeLocalDB(db);
+    }
+  }
+
+  // Sync vaults only if this record originally affected vaults
+  if (oldRecord.affects_vault !== false) {
+    if (oldRecord.debt_type === payload.debtType) {
+      const diff =
+        payload.debtType === 'gold'
+          ? round3(cleanAmount - oldRecord.amount)
+          : round2(cleanAmount - oldRecord.amount);
+      if (diff !== 0) {
+        const direction: VaultDirection = isCreditor
+          ? diff > 0
+            ? 'in'
+            : 'out'
+          : diff > 0
+          ? 'out'
+          : 'in';
+        await recordVaultMovement({
+          shopId: user.shop_id,
+          vaultType: payload.debtType,
+          direction,
+          amount: Math.abs(diff),
+          sourceType: isCreditor ? 'debt_creditor' : 'debt_debtor',
+          sourceId: oldRecord.id,
+          partyName: party.name,
+          notes: `تعديل حركة دين (${payload.notes.trim() || 'تعديل القيمة'})`,
+          txDate: now,
+          createdByName: user.full_name,
+        });
+      }
+    } else {
+      // Asset type changed (gold <-> cash): reverse old vault, apply new vault
+      await recordVaultMovement({
+        shopId: user.shop_id,
+        vaultType: oldRecord.debt_type,
+        direction: isCreditor ? 'out' : 'in',
+        amount: oldRecord.amount,
+        sourceType: 'reversal',
+        sourceId: oldRecord.id,
+        partyName: party.name,
+        notes: `تعديل نوع الدين (عكس الحركة السابقة)`,
+        txDate: now,
+        createdByName: user.full_name,
+      });
+      await recordVaultMovement({
+        shopId: user.shop_id,
+        vaultType: payload.debtType,
+        direction: isCreditor ? 'in' : 'out',
+        amount: cleanAmount,
+        sourceType: isCreditor ? 'debt_creditor' : 'debt_debtor',
+        sourceId: oldRecord.id,
+        partyName: party.name,
+        notes: `تعديل نوع الدين (${payload.notes.trim() || (payload.debtType === 'gold' ? 'ذهب' : 'كاش')})`,
+        txDate: now,
+        createdByName: user.full_name,
+      });
+    }
+  }
+}
+
 export async function deleteDebtRecord(
   user: UserProfile,
   party: DebtParty,
@@ -1648,16 +2022,123 @@ export async function deleteDebtRecord(
     writeLocalDB(db);
   }
 
-  // Reverse the vault movement: creditor ('in' -> 'out'), debtor ('out' -> 'in')
+  if (record.affects_vault !== false) {
+    // Reverse the vault movement: creditor ('in' -> 'out'), debtor ('out' -> 'in')
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: record.debt_type,
+      direction: isCreditor ? 'out' : 'in',
+      amount: record.amount,
+      sourceType: 'reversal',
+      sourceId: record.id,
+      partyName: party.name,
+      notes: `عكس قيد حذف دين (${isCreditor ? 'دائن - المطلوب علينا' : 'مديون - المطلوب لنا'})`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  }
+}
+
+export async function createDebtPayment(
+  user: UserProfile,
+  payload: {
+    party: DebtParty;
+    paymentType: DebtAssetType;
+    amount: number;
+    notes: string;
+    paymentDate: string;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const id = uid();
+  const now = new Date().toISOString();
+  const cleanAmount =
+    payload.paymentType === 'gold' ? round3(payload.amount) : round2(payload.amount);
+  const isCreditor = payload.party.party_type === 'creditor';
+
+  let savedId = id;
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { data } = await sb
+      .from('debt_payments')
+      .insert({
+        shop_id: user.shop_id,
+        party_id: payload.party.id,
+        payment_type: payload.paymentType,
+        amount: cleanAmount,
+        notes: payload.notes.trim(),
+        payment_date: payload.paymentDate,
+        created_by: user.id,
+        created_by_name: user.full_name,
+      })
+      .select()
+      .single();
+    savedId = data?.id || id;
+  } else {
+    const db = readLocalDB();
+    db.debt_payments.unshift({
+      id,
+      shop_id: user.shop_id,
+      party_id: payload.party.id,
+      payment_type: payload.paymentType,
+      amount: cleanAmount,
+      notes: payload.notes.trim(),
+      payment_date: payload.paymentDate,
+      created_by: user.id,
+      created_by_name: user.full_name,
+      created_at: now,
+    });
+    writeLocalDB(db);
+  }
+
+  // تسديد دفعة لدائن: يقل الصندوق (out)
+  // استلام دفعة من مديون: يزداد الصندوق (in)
   await recordVaultMovement({
     shopId: user.shop_id,
-    vaultType: record.debt_type,
+    vaultType: payload.paymentType,
     direction: isCreditor ? 'out' : 'in',
-    amount: record.amount,
+    amount: cleanAmount,
+    sourceType: isCreditor ? 'debt_payment_out' : 'debt_payment_in',
+    sourceId: savedId,
+    partyName: payload.party.name,
+    notes:
+      payload.notes.trim() ||
+      (isCreditor
+        ? `تسديد دفعة (${payload.paymentType === 'gold' ? 'ذهب' : 'كاش'})`
+        : `استلام دفعة (${payload.paymentType === 'gold' ? 'ذهب' : 'كاش'})`),
+    txDate: payload.paymentDate,
+    createdByName: user.full_name,
+  });
+}
+
+export async function deleteDebtPayment(
+  user: UserProfile,
+  party: DebtParty,
+  payment: DebtPayment
+): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+  const isCreditor = party.party_type === 'creditor';
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('debt_payments').delete().eq('id', payment.id);
+  } else {
+    const db = readLocalDB();
+    db.debt_payments = db.debt_payments.filter((p) => p.id !== payment.id);
+    writeLocalDB(db);
+  }
+
+  // Reverse payment vault movement
+  await recordVaultMovement({
+    shopId: user.shop_id,
+    vaultType: payment.payment_type,
+    direction: isCreditor ? 'in' : 'out',
+    amount: payment.amount,
     sourceType: 'reversal',
-    sourceId: record.id,
+    sourceId: payment.id,
     partyName: party.name,
-    notes: `عكس قيد حذف دين (${isCreditor ? 'دائن - المطلوب علينا' : 'مديون - المطلوب لنا'})`,
+    notes: `عكس حذف ${isCreditor ? 'تسديد دفعة' : 'استلام دفعة'}`,
     txDate: now,
     createdByName: user.full_name,
   });

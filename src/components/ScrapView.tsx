@@ -1,15 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Plus, Scale, Search, Trash2 } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Clock, Plus, Scale, Search, Trash2 } from 'lucide-react';
 import { createScrapInvoice, deleteScrapInvoice } from '@/lib/data-service';
 import {
   formatDateTime,
   formatGrams,
   formatIQD,
-  getNowDateTimeLocal,
 } from '@/lib/format';
-import { ScrapInvoice, ScrapOperationType, UserProfile } from '@/types';
+import { PaymentMethod, ScrapInvoice, ScrapOperationType, UserProfile } from '@/types';
 import { ModalDialog } from './ui/ModalDialog';
 import { NumericInput } from './ui/NumericInput';
 
@@ -28,10 +27,11 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
   // Form fields
   const [operationType, setOperationType] = useState<ScrapOperationType>('sell');
   const [partyName, setPartyName] = useState('');
-  const [invoiceDate, setInvoiceDate] = useState(getNowDateTimeLocal());
+  const [autoNowPreview, setAutoNowPreview] = useState(() => new Date().toISOString());
   const [notes, setNotes] = useState('');
   const [weight, setWeight] = useState('');
   const [gramPrice, setGramPrice] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
 
   const w = Number(weight) || 0;
   const g = Number(gramPrice) || 0;
@@ -41,10 +41,11 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
   const openNew = () => {
     setOperationType('sell');
     setPartyName('');
-    setInvoiceDate(getNowDateTimeLocal());
+    setAutoNowPreview(new Date().toISOString());
     setNotes('');
     setWeight('');
     setGramPrice('');
+    setPaymentMethod('cash');
     setOpenModal(true);
   };
 
@@ -55,10 +56,11 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
     await createScrapInvoice(user, {
       operationType,
       partyName,
-      invoiceDate: new Date(invoiceDate).toISOString(),
+      invoiceDate: new Date().toISOString(),
       notes,
       weight: w,
       gramPrice: g,
+      paymentMethod,
     });
     setSaving(false);
     setOpenModal(false);
@@ -160,7 +162,18 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
                       </span>
                     </td>
                     <td data-label="الاسم" className="font-semibold text-[#1E242B]">
-                      {inv.party_name}
+                      <div className="flex items-center gap-1.5">
+                        <span>{inv.party_name}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            inv.payment_method === 'credit'
+                              ? 'bg-amber-50 text-amber-800'
+                              : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          {inv.payment_method === 'credit' ? 'آجل' : 'نقدي'}
+                        </span>
+                      </div>
                     </td>
                     <td data-label="التاريخ" className="text-xs text-[#64748B]">
                       {formatDateTime(inv.invoice_date)}
@@ -238,15 +251,12 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
-                التاريخ
+                التاريخ والوقت (تلقائي)
               </label>
-              <input
-                type="datetime-local"
-                required
-                value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
-                className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
-              />
+              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3 py-2 text-xs font-medium text-[#475569]">
+                <Clock className="h-4 w-4 shrink-0 text-[#9A6F08]" />
+                <span>{formatDateTime(autoNowPreview)}</span>
+              </div>
             </div>
           </div>
 
@@ -279,7 +289,9 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
 
           <div
             className={`rounded-xl border px-4 py-3 text-sm ${
-              operationType === 'sell'
+              paymentMethod === 'credit'
+                ? 'border-amber-200 bg-amber-50 text-amber-950'
+                : operationType === 'sell'
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                 : 'border-sky-200 bg-sky-50 text-sky-900'
             }`}
@@ -289,7 +301,11 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
               <span className="text-lg">{formatIQD(previewTotal)}</span>
             </div>
             <p className="mt-1 text-xs opacity-85">
-              {operationType === 'sell'
+              {paymentMethod === 'credit'
+                ? operationType === 'sell'
+                  ? `فاتورة آجل: -${formatGrams(w)} من الوزن | يُسجّل ${formatIQD(previewTotal)} في المديونين (المطلوب لنا)`
+                  : `فاتورة آجل: +${formatGrams(w)} في الوزن | يُسجّل ${formatIQD(previewTotal)} في الدائنين (المطلوب علينا)`
+                : operationType === 'sell'
                 ? `الأثر: +${formatIQD(previewTotal)} في الكاش | -${formatGrams(w)} من الوزن`
                 : `الأثر: -${formatIQD(previewTotal)} من الكاش | +${formatGrams(w)} في الوزن`}
             </p>
@@ -306,6 +322,37 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
               placeholder="ملاحظات عن فاتورة الكسر..."
               className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3 py-2 text-sm outline-none focus:border-[#B8860B]"
             />
+          </div>
+
+          {/* Payment Method Toggle: نقدي / آجل */}
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
+              طريقة الدفع
+            </label>
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#F5F1E8] p-1">
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('cash')}
+                className={`rounded-lg py-2 text-sm font-semibold transition ${
+                  paymentMethod === 'cash'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-[#475569] hover:text-[#1E242B]'
+                }`}
+              >
+                نقدي
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('credit')}
+                className={`rounded-lg py-2 text-sm font-semibold transition ${
+                  paymentMethod === 'credit'
+                    ? 'bg-[#9A6F08] text-white shadow-xs'
+                    : 'text-[#475569] hover:text-[#1E242B]'
+                }`}
+              >
+                آجل
+              </button>
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

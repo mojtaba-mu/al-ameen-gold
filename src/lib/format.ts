@@ -113,6 +113,10 @@ export function getSourceTypeLabel(sourceType: string): string {
       return 'دين (دائن - المطلوب علينا)';
     case 'debt_debtor':
       return 'دين (مديون - المطلوب لنا)';
+    case 'debt_payment_out':
+      return 'تسديد دفعة لدائن';
+    case 'debt_payment_in':
+      return 'استلام دفعة من مديون';
     case 'manual_adjust':
       return 'رصيد افتتاحي / تعديل';
     case 'reversal':
