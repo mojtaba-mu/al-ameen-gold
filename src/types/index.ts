@@ -7,8 +7,20 @@ export interface UserPermissions {
   expenses: boolean;
   vaults: boolean;
   debts?: boolean;
+  reports?: boolean;
   delete_invoices: boolean;
   manage_users: boolean;
+}
+
+export interface SubscriptionPlan {
+  id: string;
+  name: string;
+  duration_days: number;
+  price: number; // بالدينار العراقي
+  description: string;
+  features: string[];
+  is_active: boolean;
+  created_at: string;
 }
 
 export interface Shop {
@@ -21,6 +33,10 @@ export interface Shop {
   status: 'active' | 'suspended';
   cash_balance: number; // بالدينار العراقي
   gold_balance: number; // بالغرام
+  subscription_plan_id?: string | null;
+  subscription_plan_name?: string;
+  subscription_start_date?: string | null;
+  subscription_end_date?: string | null;
   created_at: string;
 }
 
@@ -194,5 +210,7 @@ export type ActiveSection =
   | 'expenses'
   | 'debts'
   | 'vaults'
+  | 'reports'
+  | 'subscriptions'
   | 'users'
   | 'super_admin';

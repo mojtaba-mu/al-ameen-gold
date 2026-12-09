@@ -5,9 +5,11 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Banknote,
+  BarChart3,
   Coins,
   Handshake,
   Package,
+  Plus,
   Receipt,
   Scale,
   WalletCards,
@@ -26,12 +28,14 @@ interface DashboardHomeProps {
   user: UserProfile;
   bundle: ShopBundle;
   onNavigate: (section: ActiveSection) => void;
+  onNewSale: () => void;
 }
 
 export function DashboardHome({
   user,
   bundle,
   onNavigate,
+  onNewSale,
 }: DashboardHomeProps) {
   const {
     shop,
@@ -93,17 +97,40 @@ export function DashboardHome({
       icon: <Handshake className="h-5 w-5 text-indigo-600" />,
       allowed: user.role === 'shop_admin' || user.permissions.debts !== false,
     },
+    {
+      id: 'reports',
+      title: 'التقارير',
+      count: vaultTransactions.length,
+      desc: 'الداخل والخارج والمحصلة',
+      icon: <BarChart3 className="h-5 w-5 text-emerald-700" />,
+      allowed: user.role === 'shop_admin' || user.permissions.reports !== false,
+    },
   ];
+
+  const canCreateSale = user.role === 'shop_admin' || user.permissions.sales;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-[#1E242B]">
-          أهلاً بك، {user.full_name}
-        </h2>
-        <p className="mt-1 text-sm text-[#64748B]">
-          ملخص سريع لحالة الصناديق والعمليات اليومية في {shop.name}.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-[#1E242B]">
+            أهلاً بك، {user.full_name}
+          </h2>
+          <p className="mt-1 text-sm text-[#64748B]">
+            ملخص سريع لحالة الصناديق والعمليات اليومية في {shop.name}.
+          </p>
+        </div>
+
+        {canCreateSale && (
+          <button
+            type="button"
+            onClick={onNewSale}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#9A6F08] px-5 py-3 text-sm font-bold text-white shadow-md transition hover:bg-[#7C5807]"
+          >
+            <Plus className="h-5 w-5" />
+            فاتورة بيع جديدة
+          </button>
+        )}
       </div>
 
       {/* Main Vault Summary Cards */}
@@ -216,7 +243,10 @@ export function DashboardHome({
                         </span>
                       </p>
                       <p className="text-xs text-[#64748B]">
-                        {tx.notes || '—'} • {formatDateTime(tx.tx_date)}
+                        {tx.notes || '—'} •{' '}
+                        <span className="date-text text-xs">
+                          {formatDateTime(tx.tx_date)}
+                        </span>
                       </p>
                     </div>
                   </div>

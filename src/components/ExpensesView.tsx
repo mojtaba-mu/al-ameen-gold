@@ -1,14 +1,24 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, Clock, Plus, Search, Trash2, WalletCards } from 'lucide-react';
+import { Check, Clock, Pencil, Plus, Search, Trash2, WalletCards } from 'lucide-react';
 import {
   createExpense,
   createExpenseCategory,
   deleteExpense,
+  updateExpense,
 } from '@/lib/data-service';
-import { formatDateTime, formatIQD } from '@/lib/format';
+import {
+  formatDateTime,
+  formatIQD,
+  formatNumber,
+  getMonthStartDateLocal,
+  getTodayDateLocal,
+  isWithinDateRange,
+} from '@/lib/format';
 import { Expense, ExpenseCategory, UserProfile } from '@/types';
+import { ActionMenu } from './ui/ActionMenu';
+import { DateFilterBar } from './ui/DateFilterBar';
 import { ModalDialog } from './ui/ModalDialog';
 import { NumericInput } from './ui/NumericInput';
 
@@ -26,8 +36,11 @@ export function ExpensesView({
   onRefresh,
 }: ExpensesViewProps) {
   const [openModal, setOpenModal] = useState(false);
+  const [editTarget, setEditTarget] = useState<Expense | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
   const [search, setSearch] = useState('');
+  const [fromDate, setFromDate] = useState(() => getMonthStartDateLocal());
+  const [toDate, setToDate] = useState(() => getTodayDateLocal());
   const [saving, setSaving] = useState(false);
 
   // Modal fields (per user comment order: Notes first, Expense Type dropdown + Add button, Amount, Date)
@@ -44,10 +57,26 @@ export function ExpensesView({
   const canDelete = user.role === 'shop_admin' || user.permissions.delete_invoices;
 
   const openNew = () => {
+    setEditTarget(null);
     setNotes('');
     setSelectedCategoryId(categories[0]?.id || '');
     setAmount('');
     setAutoNowPreview(new Date().toISOString());
+    setAddingCategory(false);
+    setNewCategoryName('');
+    setCatError('');
+    setOpenModal(true);
+  };
+
+  const openEdit = (exp: Expense) => {
+    setEditTarget(exp);
+    setNotes(exp.notes || '');
+    const matchedCat =
+      categories.find((c) => c.id === exp.category_id) ||
+      categories.find((c) => c.name === exp.category_name);
+    setSelectedCategoryId(matchedCat?.id || categories[0]?.id || '');
+    setAmount(String(exp.amount));
+    setAutoNowPreview(exp.expense_date);
     setAddingCategory(false);
     setNewCategoryName('');
     setCatError('');
@@ -75,15 +104,25 @@ export function ExpensesView({
     if (numAmount <= 0 || !cat) return;
 
     setSaving(true);
-    await createExpense(user, {
-      notes,
-      categoryId: cat.id,
-      categoryName: cat.name,
-      amount: numAmount,
-      expenseDate: new Date().toISOString(),
-    });
+    if (editTarget) {
+      await updateExpense(user, editTarget, {
+        notes,
+        categoryId: cat.id,
+        categoryName: cat.name,
+        amount: numAmount,
+      });
+    } else {
+      await createExpense(user, {
+        notes,
+        categoryId: cat.id,
+        categoryName: cat.name,
+        amount: numAmount,
+        expenseDate: new Date().toISOString(),
+      });
+    }
     setSaving(false);
     setOpenModal(false);
+    setEditTarget(null);
     await onRefresh();
   };
 
@@ -98,9 +137,12 @@ export function ExpensesView({
 
   const filtered = expenses.filter(
     (e) =>
-      e.category_name.toLowerCase().includes(search.toLowerCase()) ||
-      e.notes.toLowerCase().includes(search.toLowerCase())
+      isWithinDateRange(e.expense_date, fromDate, toDate) &&
+      (e.category_name.toLowerCase().includes(search.toLowerCase()) ||
+        e.notes.toLowerCase().includes(search.toLowerCase()))
   );
+
+  const totalExpenses = filtered.reduce((acc, exp) => acc + exp.amount, 0);
 
   return (
     <div className="space-y-6">
@@ -122,14 +164,58 @@ export function ExpensesView({
         </button>
       </div>
 
-      <div className="relative max-w-md">
-        <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="ابحث بنوع المصروف أو الملاحظة..."
-          className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
+      {/* Top Filtered Total Summary */}
+      <div className="rounded-2xl border border-red-200 bg-gradient-to-br from-white to-red-50/40 p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-sm font-semibold text-[#475569]">
+              مجموع المصاريف
+            </span>
+            <p className="mt-2 text-3xl font-bold text-red-700">
+              {formatIQD(totalExpenses)}
+            </p>
+          </div>
+          <div className="text-left">
+            <span className="inline-block rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-800">
+              {formatNumber(filtered.length)} مصروف
+            </span>
+            <p className="mt-1.5 text-xs text-[#64748B]">
+              {fromDate || toDate ? (
+                <>
+                  الفترة:{' '}
+                  <span className="date-text text-xs">
+                    {fromDate || '...'} ← {toDate || '...'}
+                  </span>
+                </>
+              ) : (
+                'جميع الفترات'
+              )}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Search & Date Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ابحث بنوع المصروف أو الملاحظة..."
+            className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
+          />
+        </div>
+
+        <DateFilterBar
+          fromDate={fromDate}
+          toDate={toDate}
+          showMonthStartButton
+          onChange={(f, t) => {
+            setFromDate(f);
+            setToDate(t);
+          }}
         />
       </div>
 
@@ -147,21 +233,21 @@ export function ExpensesView({
               <th>الملاحظة</th>
               <th>المبلغ (د.ع)</th>
               <th>بواسطة</th>
-              {canDelete && <th>حذف</th>}
+              <th>إجراءات</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={canDelete ? 6 : 5} className="py-12 text-center text-[#64748B]">
+                <td colSpan={6} className="py-12 text-center text-[#64748B]">
                   <WalletCards className="mx-auto mb-2 h-8 w-8 opacity-30" />
-                  لا توجد مصاريف مسجلة حتى الآن.
+                  لا توجد مصاريف خلال الفترة المحددة.
                 </td>
               </tr>
             ) : (
               filtered.map((exp) => (
                 <tr key={exp.id}>
-                  <td data-label="التاريخ" className="text-xs text-[#64748B]">
+                  <td data-label="التاريخ" className="date-text">
                     {formatDateTime(exp.expense_date)}
                   </td>
                   <td data-label="نوع المصروف">
@@ -178,18 +264,25 @@ export function ExpensesView({
                   <td data-label="بواسطة" className="text-xs text-[#64748B]">
                     {exp.created_by_name || '—'}
                   </td>
-                  {canDelete && (
-                    <td data-label="حذف">
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(exp)}
-                        aria-label="حذف المصروف"
-                        className="rounded-lg p-1.5 text-red-600 transition hover:bg-red-50"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </td>
-                  )}
+                  <td data-label="إجراءات">
+                    <ActionMenu
+                      ariaLabel="خيارات المصروف"
+                      items={[
+                        {
+                          label: 'تعديل المصروف',
+                          icon: <Pencil className="h-3.5 w-3.5 text-[#9A6F08]" />,
+                          onClick: () => openEdit(exp),
+                        },
+                        {
+                          label: 'حذف المصروف',
+                          icon: <Trash2 className="h-3.5 w-3.5" />,
+                          variant: 'danger',
+                          hidden: !canDelete,
+                          onClick: () => setDeleteTarget(exp),
+                        },
+                      ]}
+                    />
+                  </td>
                 </tr>
               ))
             )}
@@ -197,12 +290,19 @@ export function ExpensesView({
         </table>
       </div>
 
-      {/* Add Expense Modal - Exact user-requested field order */}
+      {/* Add / Edit Expense Modal */}
       <ModalDialog
         open={openModal}
-        onClose={() => setOpenModal(false)}
-        title="إضافة مصروف جديد"
-        subtitle="سيتم خصم مبلغ المصروف تلقائياً من صندوق الكاش فقط."
+        onClose={() => {
+          setOpenModal(false);
+          setEditTarget(null);
+        }}
+        title={editTarget ? 'تعديل المصروف' : 'إضافة مصروف جديد'}
+        subtitle={
+          editTarget
+            ? 'سيتم تحديث صندوق الكاش تلقائياً بفرق المبلغ.'
+            : 'سيتم خصم مبلغ المصروف تلقائياً من صندوق الكاش فقط.'
+        }
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Field 1: الملاحظة */}
@@ -303,9 +403,9 @@ export function ExpensesView({
               <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
                 التاريخ والوقت (تلقائي)
               </label>
-              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3.5 py-2.5 text-xs font-medium text-[#475569]">
+              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3.5 py-2.5">
                 <Clock className="h-4 w-4 shrink-0 text-[#9A6F08]" />
-                <span>{formatDateTime(autoNowPreview)}</span>
+                <span className="date-text">{formatDateTime(autoNowPreview)}</span>
               </div>
             </div>
           </div>
@@ -323,7 +423,11 @@ export function ExpensesView({
               disabled={saving || !selectedCategoryId}
               className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-60"
             >
-              {saving ? 'جاري الحفظ...' : 'حفظ المصروف'}
+              {saving
+                ? 'جاري الحفظ...'
+                : editTarget
+                ? 'حفظ التعديل'
+                : 'حفظ المصروف'}
             </button>
           </div>
         </form>

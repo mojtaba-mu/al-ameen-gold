@@ -109,18 +109,16 @@ export function AuthView({ onAuthenticated, onOpenCloudConfig }: AuthViewProps) 
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenCloudConfig}
-          className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
-            cloudConnected
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-              : 'border-[#E2D9C8] bg-white text-[#5C6570] hover:border-[#B8860B] hover:text-[#1E242B]'
-          }`}
-        >
-          <Cloud className="h-3.5 w-3.5" />
-          {cloudConnected ? 'متصل بـ Supabase' : 'ربط قاعدة البيانات السحابية'}
-        </button>
+        {!cloudConnected && (
+          <button
+            type="button"
+            onClick={onOpenCloudConfig}
+            className="inline-flex items-center gap-2 rounded-full border border-[#E2D9C8] bg-white px-3.5 py-1.5 text-xs font-medium text-[#5C6570] transition hover:border-[#B8860B] hover:text-[#1E242B]"
+          >
+            <Cloud className="h-3.5 w-3.5" />
+            ربط قاعدة البيانات السحابية
+          </button>
+        )}
       </div>
 
       {/* Main Auth Card */}

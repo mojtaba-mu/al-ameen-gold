@@ -17,6 +17,7 @@ import {
   formatNumber,
   getNowDateTimeLocal,
   getSourceTypeLabel,
+  isWithinDateRange,
 } from '@/lib/format';
 import {
   Shop,
@@ -25,6 +26,7 @@ import {
   VaultTransaction,
   VaultType,
 } from '@/types';
+import { DateFilterBar } from './ui/DateFilterBar';
 import { ModalDialog } from './ui/ModalDialog';
 import { NumericInput } from './ui/NumericInput';
 
@@ -43,6 +45,8 @@ export function VaultsView({
 }: VaultsViewProps) {
   const [selectedVault, setSelectedVault] = useState<VaultType>('cash');
   const [search, setSearch] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [openAdjust, setOpenAdjust] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -57,6 +61,7 @@ export function VaultsView({
 
   const vaultTxs = transactions
     .filter((t) => t.vault_type === selectedVault)
+    .filter((t) => isWithinDateRange(t.tx_date, fromDate, toDate))
     .filter(
       (t) =>
         t.party_name.toLowerCase().includes(search.toLowerCase()) ||
@@ -166,20 +171,32 @@ export function VaultsView({
       </div>
 
       {/* Ledger Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-lg font-bold text-[#1E242B]">
-          سجل حركات {selectedVault === 'cash' ? 'صندوق الكاش' : 'صندوق الوزن'} ({formatNumber(vaultTxs.length)})
-        </h3>
-        <div className="relative w-full max-w-sm">
-          <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="ابحث بالاسم، الملاحظات، أو نوع العملية..."
-            className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
-          />
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-lg font-bold text-[#1E242B]">
+            سجل حركات {selectedVault === 'cash' ? 'صندوق الكاش' : 'صندوق الوزن'} (
+            {formatNumber(vaultTxs.length)})
+          </h3>
+          <div className="relative w-full max-w-sm">
+            <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="ابحث بالاسم، الملاحظات، أو نوع العملية..."
+              className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
+            />
+          </div>
         </div>
+
+        <DateFilterBar
+          fromDate={fromDate}
+          toDate={toDate}
+          onChange={(f, t) => {
+            setFromDate(f);
+            setToDate(t);
+          }}
+        />
       </div>
 
       {/* Mobile Compact Single-Row Ledger */}
@@ -208,7 +225,7 @@ export function VaultsView({
                     <span className="shrink-0 rounded bg-[#F5F1E8] px-1.5 py-0.5 text-[10px] font-medium text-[#475569]">
                       {getSourceTypeLabel(tx.source_type)}
                     </span>
-                    <span className="shrink-0 text-[10px] text-[#64748B]">
+                    <span className="shrink-0 text-xs font-medium text-[#334155] tabular-nums">
                       {formatDateTime(tx.tx_date)}
                     </span>
                   </div>
@@ -266,7 +283,7 @@ export function VaultsView({
                     : formatGrams(tx.balance_after);
                 return (
                   <tr key={tx.id}>
-                    <td data-label="التاريخ" className="text-xs text-[#64748B]">
+                    <td data-label="التاريخ" className="date-text">
                       {formatDateTime(tx.tx_date)}
                     </td>
                     <td data-label="الاسم" className="font-semibold text-[#1E242B]">

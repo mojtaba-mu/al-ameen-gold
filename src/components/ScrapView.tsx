@@ -1,14 +1,21 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Clock, Plus, Scale, Search, Trash2 } from 'lucide-react';
-import { createScrapInvoice, deleteScrapInvoice } from '@/lib/data-service';
+import { ArrowDownLeft, ArrowUpRight, Clock, Pencil, Plus, Scale, Search, Trash2 } from 'lucide-react';
+import {
+  createScrapInvoice,
+  deleteScrapInvoice,
+  updateScrapInvoice,
+} from '@/lib/data-service';
 import {
   formatDateTime,
   formatGrams,
   formatIQD,
+  isWithinDateRange,
 } from '@/lib/format';
 import { PaymentMethod, ScrapInvoice, ScrapOperationType, UserProfile } from '@/types';
+import { ActionMenu } from './ui/ActionMenu';
+import { DateFilterBar } from './ui/DateFilterBar';
 import { ModalDialog } from './ui/ModalDialog';
 import { NumericInput } from './ui/NumericInput';
 
@@ -20,8 +27,11 @@ interface ScrapViewProps {
 
 export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
   const [openModal, setOpenModal] = useState(false);
+  const [editTarget, setEditTarget] = useState<ScrapInvoice | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ScrapInvoice | null>(null);
   const [search, setSearch] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Form fields
@@ -39,6 +49,7 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
   const canDelete = user.role === 'shop_admin' || user.permissions.delete_invoices;
 
   const openNew = () => {
+    setEditTarget(null);
     setOperationType('sell');
     setPartyName('');
     setAutoNowPreview(new Date().toISOString());
@@ -49,21 +60,45 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
     setOpenModal(true);
   };
 
+  const openEdit = (inv: ScrapInvoice) => {
+    setEditTarget(inv);
+    setOperationType(inv.operation_type);
+    setPartyName(inv.party_name);
+    setAutoNowPreview(inv.invoice_date);
+    setNotes(inv.notes || '');
+    setWeight(String(inv.weight));
+    setGramPrice(String(inv.gram_price));
+    setPaymentMethod(inv.payment_method || 'cash');
+    setOpenModal(true);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!partyName.trim() || w <= 0 || g <= 0) return;
     setSaving(true);
-    await createScrapInvoice(user, {
-      operationType,
-      partyName,
-      invoiceDate: new Date().toISOString(),
-      notes,
-      weight: w,
-      gramPrice: g,
-      paymentMethod,
-    });
+    if (editTarget) {
+      await updateScrapInvoice(user, editTarget, {
+        operationType,
+        partyName,
+        notes,
+        weight: w,
+        gramPrice: g,
+        paymentMethod,
+      });
+    } else {
+      await createScrapInvoice(user, {
+        operationType,
+        partyName,
+        invoiceDate: new Date().toISOString(),
+        notes,
+        weight: w,
+        gramPrice: g,
+        paymentMethod,
+      });
+    }
     setSaving(false);
     setOpenModal(false);
+    setEditTarget(null);
     await onRefresh();
   };
 
@@ -78,8 +113,9 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
 
   const filtered = invoices.filter(
     (inv) =>
-      inv.party_name.toLowerCase().includes(search.toLowerCase()) ||
-      inv.notes.toLowerCase().includes(search.toLowerCase())
+      isWithinDateRange(inv.invoice_date, fromDate, toDate) &&
+      (inv.party_name.toLowerCase().includes(search.toLowerCase()) ||
+        inv.notes.toLowerCase().includes(search.toLowerCase()))
   );
 
   return (
@@ -102,14 +138,25 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
         </button>
       </div>
 
-      <div className="relative max-w-md">
-        <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="ابحث بالاسم أو الملاحظات..."
-          className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ابحث بالاسم أو الملاحظات..."
+            className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
+          />
+        </div>
+
+        <DateFilterBar
+          fromDate={fromDate}
+          toDate={toDate}
+          onChange={(f, t) => {
+            setFromDate(f);
+            setToDate(t);
+          }}
         />
       </div>
 
@@ -129,15 +176,15 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
               <th>سعر الغرام</th>
               <th>المبلغ الإجمالي</th>
               <th>ملاحظات</th>
-              {canDelete && <th>حذف</th>}
+              <th>إجراءات</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={canDelete ? 8 : 7} className="py-12 text-center text-[#64748B]">
+                <td colSpan={8} className="py-12 text-center text-[#64748B]">
                   <Scale className="mx-auto mb-2 h-8 w-8 opacity-30" />
-                  لا توجد فواتير كسر مسجلة حتى الآن.
+                  لا توجد فواتير كسر مطابقة للبحث أو التاريخ المحدد.
                 </td>
               </tr>
             ) : (
@@ -175,7 +222,7 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
                         </span>
                       </div>
                     </td>
-                    <td data-label="التاريخ" className="text-xs text-[#64748B]">
+                    <td data-label="التاريخ" className="date-text">
                       {formatDateTime(inv.invoice_date)}
                     </td>
                     <td data-label="الوزن" className="font-semibold text-[#9A6F08]">
@@ -191,18 +238,25 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
                     <td data-label="ملاحظات" className="max-w-[180px] text-xs text-[#475569]">
                       {inv.notes || '—'}
                     </td>
-                    {canDelete && (
-                      <td data-label="حذف">
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTarget(inv)}
-                          aria-label="حذف الفاتورة"
-                          className="rounded-lg p-1.5 text-red-600 transition hover:bg-red-50"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </td>
-                    )}
+                    <td data-label="إجراءات">
+                      <ActionMenu
+                        ariaLabel="خيارات الفاتورة"
+                        items={[
+                          {
+                            label: 'تعديل الفاتورة',
+                            icon: <Pencil className="h-3.5 w-3.5 text-[#9A6F08]" />,
+                            onClick: () => openEdit(inv),
+                          },
+                          {
+                            label: 'حذف الفاتورة',
+                            icon: <Trash2 className="h-3.5 w-3.5" />,
+                            variant: 'danger',
+                            hidden: !canDelete,
+                            onClick: () => setDeleteTarget(inv),
+                          },
+                        ]}
+                      />
+                    </td>
                   </tr>
                 );
               })
@@ -211,12 +265,19 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
         </table>
       </div>
 
-      {/* Create Scrap Modal */}
+      {/* Create / Edit Scrap Modal */}
       <ModalDialog
         open={openModal}
-        onClose={() => setOpenModal(false)}
-        title="إنشاء فاتورة كسر"
-        subtitle="اختر نوع العملية (بيع أو شراء) وسيتحدث صندوق الكاش وصندوق الوزن تلقائياً."
+        onClose={() => {
+          setOpenModal(false);
+          setEditTarget(null);
+        }}
+        title={editTarget ? 'تعديل فاتورة الكسر' : 'إنشاء فاتورة كسر'}
+        subtitle={
+          editTarget
+            ? 'سيتم تحديث الصناديق والحسابات الآجلة تلقائياً بالفرق.'
+            : 'اختر نوع العملية (بيع أو شراء) وسيتحدث صندوق الكاش وصندوق الوزن تلقائياً.'
+        }
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* First Field: Dropdown for Sell or Buy */}
@@ -253,9 +314,9 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
                 التاريخ والوقت (تلقائي)
               </label>
-              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3 py-2 text-xs font-medium text-[#475569]">
+              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3 py-2">
                 <Clock className="h-4 w-4 shrink-0 text-[#9A6F08]" />
-                <span>{formatDateTime(autoNowPreview)}</span>
+                <span className="date-text">{formatDateTime(autoNowPreview)}</span>
               </div>
             </div>
           </div>
@@ -368,7 +429,11 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
               disabled={saving}
               className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-60"
             >
-              {saving ? 'جاري الحفظ...' : 'حفظ فاتورة الكسر'}
+              {saving
+                ? 'جاري الحفظ...'
+                : editTarget
+                ? 'حفظ التعديل'
+                : 'حفظ فاتورة الكسر'}
             </button>
           </div>
         </form>

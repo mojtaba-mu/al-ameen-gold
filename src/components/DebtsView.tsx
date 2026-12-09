@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Banknote,
@@ -8,11 +8,11 @@ import {
   Clock,
   Coins,
   Handshake,
-  MoreVertical,
   Pencil,
   Plus,
   Search,
   Trash2,
+  UserPen,
   UserPlus,
 } from 'lucide-react';
 import {
@@ -23,6 +23,7 @@ import {
   deleteDebtPayment,
   deleteDebtRecord,
   updateDebtParty,
+  updateDebtPayment,
   updateDebtRecord,
 } from '@/lib/data-service';
 import {
@@ -42,8 +43,11 @@ import {
   DebtRecord,
   UserProfile,
 } from '@/types';
+import { ActionMenu } from './ui/ActionMenu';
 import { ModalDialog } from './ui/ModalDialog';
 import { NumericInput } from './ui/NumericInput';
+
+type DebtAssetFilter = 'all' | 'cash' | 'gold' | 'both';
 
 interface DebtsViewProps {
   user: UserProfile;
@@ -61,13 +65,10 @@ export function DebtsView({
   onRefresh,
 }: DebtsViewProps) {
   const [activeTab, setActiveTab] = useState<DebtPartyType>('creditor');
+  const [assetFilter, setAssetFilter] = useState<DebtAssetFilter>('all');
   const [selectedPartyId, setSelectedPartyId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
-
-  // Open dropdown menu IDs (for party list rows & debt record rows)
-  const [openPartyMenuId, setOpenPartyMenuId] = useState<string | null>(null);
-  const [openRecordMenuId, setOpenRecordMenuId] = useState<string | null>(null);
 
   // Add / Edit Party Modal
   const [openAddParty, setOpenAddParty] = useState(false);
@@ -91,8 +92,9 @@ export function DebtsView({
   const [editRecAmount, setEditRecAmount] = useState('');
   const [editRecNotes, setEditRecNotes] = useState('');
 
-  // Payment / Receipt Modal (تسديد دفعة / استلام دفعة)
+  // Create / Edit Payment Modal (تسديد دفعة / استلام دفعة)
   const [paymentParty, setPaymentParty] = useState<DebtParty | null>(null);
+  const [editPaymentTarget, setEditPaymentTarget] = useState<DebtPayment | null>(null);
   const [paymentType, setPaymentType] = useState<DebtAssetType>('cash');
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
@@ -108,17 +110,6 @@ export function DebtsView({
   );
 
   const canDelete = user.role === 'shop_admin' || user.permissions.delete_invoices;
-
-  // Close open dropdown menus when clicking anywhere outside
-  useEffect(() => {
-    if (!openPartyMenuId && !openRecordMenuId) return;
-    const handleOutside = () => {
-      setOpenPartyMenuId(null);
-      setOpenRecordMenuId(null);
-    };
-    document.addEventListener('click', handleOutside);
-    return () => document.removeEventListener('click', handleOutside);
-  }, [openPartyMenuId, openRecordMenuId]);
 
   // Precompute totals per party (debts, payments, remaining)
   const partyTotalsMap = useMemo(() => {
@@ -214,16 +205,30 @@ export function DebtsView({
 
   const filteredParties = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const cleanQPhone = q.replace(/[\s-]/g, '');
+
     return parties
       .filter((p) => p.party_type === activeTab)
-      .filter(
-        (p) =>
-          !q ||
+      .filter((p) => {
+        if (assetFilter === 'all') return true;
+        const t = partyTotalsMap.get(p.id);
+        const hasCash = (t?.remCash || 0) > 0;
+        const hasGold = (t?.remGold || 0) > 0;
+        if (assetFilter === 'cash') return hasCash && !hasGold;
+        if (assetFilter === 'gold') return hasGold && !hasCash;
+        if (assetFilter === 'both') return hasCash && hasGold;
+        return true;
+      })
+      .filter((p) => {
+        if (!q) return true;
+        const cleanPhone = (p.phone || '').replace(/[\s-]/g, '').toLowerCase();
+        return (
           p.name.toLowerCase().includes(q) ||
-          p.phone.includes(q) ||
-          p.notes.toLowerCase().includes(q)
-      );
-  }, [parties, activeTab, search]);
+          cleanPhone.includes(cleanQPhone) ||
+          (p.notes || '').toLowerCase().includes(q)
+        );
+      });
+  }, [parties, activeTab, assetFilter, search, partyTotalsMap]);
 
   // Modal Openers
   const openNewPartyModal = () => {
@@ -260,12 +265,26 @@ export function DebtsView({
     setEditRecNotes(rec.notes || '');
   };
 
-  const openPaymentModal = (party: DebtParty, preferredType: DebtAssetType = 'cash') => {
+  const openPaymentModal = (
+    party: DebtParty,
+    preferredType: DebtAssetType = 'cash',
+    prefillAmount = ''
+  ) => {
+    setEditPaymentTarget(null);
     setPaymentParty(party);
     setPaymentType(preferredType);
-    setPaymentAmount('');
+    setPaymentAmount(prefillAmount);
     setPaymentNotes('');
     setPaymentNowPreview(new Date().toISOString());
+  };
+
+  const openEditPaymentModal = (party: DebtParty, payment: DebtPayment) => {
+    setEditPaymentTarget(payment);
+    setPaymentParty(party);
+    setPaymentType(payment.payment_type);
+    setPaymentAmount(String(payment.amount));
+    setPaymentNotes(payment.notes || '');
+    setPaymentNowPreview(payment.payment_date);
   };
 
   // Handlers
@@ -333,21 +352,30 @@ export function DebtsView({
     await onRefresh();
   };
 
-  const handleCreatePayment = async (e: React.FormEvent) => {
+  const handleSavePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentParty) return;
     const num = Number(paymentAmount) || 0;
     if (num <= 0) return;
     setSaving(true);
-    await createDebtPayment(user, {
-      party: paymentParty,
-      paymentType,
-      amount: num,
-      notes: paymentNotes,
-      paymentDate: new Date().toISOString(),
-    });
+    if (editPaymentTarget) {
+      await updateDebtPayment(user, paymentParty, editPaymentTarget, {
+        paymentType,
+        amount: num,
+        notes: paymentNotes,
+      });
+    } else {
+      await createDebtPayment(user, {
+        party: paymentParty,
+        paymentType,
+        amount: num,
+        notes: paymentNotes,
+        paymentDate: new Date().toISOString(),
+      });
+    }
     setSaving(false);
     setPaymentParty(null);
+    setEditPaymentTarget(null);
     await onRefresh();
   };
 
@@ -385,24 +413,136 @@ export function DebtsView({
 
   const isCreditorTab = activeTab === 'creditor';
 
-  // Shared Payment / Receipt Modal (used from both List View and Detail View)
+  // Shared Add / Edit Party Modal (works from BOTH List View and Detail View)
+  const partyModalElement = (
+    <ModalDialog
+      open={openAddParty}
+      onClose={() => {
+        setOpenAddParty(false);
+        setEditPartyTarget(null);
+      }}
+      title={
+        editPartyTarget
+          ? `تعديل معلومات ${editPartyTarget.party_type === 'creditor' ? 'الدائن' : 'المديون'}`
+          : isCreditorTab
+          ? 'إضافة دائن جديد (المطلوب علينا)'
+          : 'إضافة مديون جديد (المطلوب لنا)'
+      }
+      subtitle={
+        editPartyTarget
+          ? 'تحديث الاسم أو رقم الهاتف أو الملاحظات الشخصية.'
+          : 'بعد الإضافة اضغط على السطر لتسجيل ديون الذهب أو الكاش.'
+      }
+    >
+      <form onSubmit={handleSaveParty} className="space-y-4">
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
+            {editPartyTarget
+              ? editPartyTarget.party_type === 'creditor'
+                ? 'اسم الدائن *'
+                : 'اسم المديون *'
+              : isCreditorTab
+              ? 'اسم الدائن *'
+              : 'اسم المديون *'}
+          </label>
+          <input
+            type="text"
+            required
+            autoFocus
+            value={partyName}
+            onChange={(e) => setPartyName(e.target.value)}
+            placeholder="الاسم الكامل"
+            className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 text-sm outline-none focus:border-[#B8860B]"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
+            رقم الهاتف (اختياري)
+          </label>
+          <input
+            type="tel"
+            dir="ltr"
+            value={partyPhone}
+            onChange={(e) => setPartyPhone(e.target.value)}
+            placeholder="0770xxxxxxx"
+            className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 text-left text-sm outline-none focus:border-[#B8860B]"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
+            ملاحظات (اختياري)
+          </label>
+          <textarea
+            rows={2}
+            value={partyNotes}
+            onChange={(e) => setPartyNotes(e.target.value)}
+            placeholder="أي ملاحظات إضافية..."
+            className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2 text-sm outline-none focus:border-[#B8860B]"
+          />
+        </div>
+
+        {partyError && (
+          <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            {partyError}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onClick={() => {
+              setOpenAddParty(false);
+              setEditPartyTarget(null);
+            }}
+            className="rounded-xl border border-[#DDD5C7] px-4 py-2 text-sm font-medium text-[#475569] hover:bg-[#F6F2E8]"
+          >
+            إلغاء
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-60"
+          >
+            {saving
+              ? 'جاري الحفظ...'
+              : editPartyTarget
+              ? 'حفظ التعديل'
+              : isCreditorTab
+              ? 'حفظ الدائن'
+              : 'حفظ المديون'}
+          </button>
+        </div>
+      </form>
+    </ModalDialog>
+  );
+
+  // Shared Create / Edit Payment Modal
   const paymentModalElement = (
     <ModalDialog
       open={Boolean(paymentParty)}
-      onClose={() => setPaymentParty(null)}
+      onClose={() => {
+        setPaymentParty(null);
+        setEditPaymentTarget(null);
+      }}
       title={
-        paymentParty?.party_type === 'creditor'
+        editPaymentTarget
+          ? `تعديل التسديدة — ${paymentParty?.name || ''}`
+          : paymentParty?.party_type === 'creditor'
           ? `تسديد دفعة — ${paymentParty?.name || ''}`
           : `استلام دفعة — ${paymentParty?.name || ''}`
       }
       subtitle={
-        paymentParty?.party_type === 'creditor'
+        editPaymentTarget
+          ? 'سيتم تحديث الصندوق تلقائياً بالفرق.'
+          : paymentParty?.party_type === 'creditor'
           ? 'تسديد جزء أو كامل الدين للدائن (يقل الصندوق المختار تلقائياً).'
           : 'استلام جزء أو كامل الدين من المديون (يزداد الصندوق المختار تلقائياً).'
       }
     >
-      <form onSubmit={handleCreatePayment} className="space-y-4">
-        {/* Field 1: نوع التسديد / الاستلام (ذهب أو كاش) */}
+      <form onSubmit={handleSavePayment} className="space-y-4">
+        {/* Field 1: نوع التسديد / الاستلام */}
         <div>
           <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
             {paymentParty?.party_type === 'creditor'
@@ -414,7 +554,7 @@ export function DebtsView({
             value={paymentType}
             onChange={(e) => {
               setPaymentType(e.target.value as DebtAssetType);
-              setPaymentAmount('');
+              if (!editPaymentTarget) setPaymentAmount('');
             }}
             className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 text-sm font-medium outline-none focus:border-[#B8860B]"
           >
@@ -458,14 +598,14 @@ export function DebtsView({
           <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
             التاريخ والوقت (تلقائي)
           </label>
-          <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3.5 py-2.5 text-xs font-medium text-[#475569]">
+          <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3.5 py-2.5">
             <Clock className="h-4 w-4 shrink-0 text-[#9A6F08]" />
-            <span>{formatDateTime(paymentNowPreview)}</span>
+            <span className="date-text">{formatDateTime(paymentNowPreview)}</span>
           </div>
         </div>
 
         {/* Live Vault Impact Preview */}
-        {paymentParty && (
+        {paymentParty && !editPaymentTarget && (
           <div
             className={`rounded-xl border px-4 py-3 text-xs font-semibold ${
               paymentParty.party_type === 'creditor'
@@ -489,7 +629,10 @@ export function DebtsView({
         <div className="flex justify-end gap-2 pt-2">
           <button
             type="button"
-            onClick={() => setPaymentParty(null)}
+            onClick={() => {
+              setPaymentParty(null);
+              setEditPaymentTarget(null);
+            }}
             className="rounded-xl border border-[#DDD5C7] px-4 py-2 text-sm font-medium text-[#475569] hover:bg-[#F6F2E8]"
           >
             إلغاء
@@ -501,6 +644,8 @@ export function DebtsView({
           >
             {saving
               ? 'جاري الحفظ...'
+              : editPaymentTarget
+              ? 'حفظ التعديل'
               : paymentParty?.party_type === 'creditor'
               ? 'تأكيد التسديد'
               : 'تأكيد الاستلام'}
@@ -527,19 +672,25 @@ export function DebtsView({
 
     return (
       <div className="space-y-6">
-        {/* Back & Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <button
-              type="button"
-              onClick={() => setSelectedPartyId(null)}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9A6F08] hover:underline"
-            >
-              <ArrowRight className="h-4 w-4" />
+        {/* Prominent Clear Back Button */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setSelectedPartyId(null)}
+            className="inline-flex items-center gap-2 rounded-xl border-2 border-[#D4AF37] bg-[#FBF7EB] px-4 py-2 text-sm font-bold text-[#7C5807] shadow-xs transition hover:bg-[#9A6F08] hover:text-white"
+          >
+            <ArrowRight className="h-4 w-4" />
+            <span>
               العودة إلى قائمة{' '}
               {isCreditor ? 'الدائنين (المطلوب علينا)' : 'المديونين (المطلوب لنا)'}
-            </button>
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            </span>
+          </button>
+        </div>
+
+        {/* Person Header & Action Buttons */}
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E8E2D5] bg-white p-5 shadow-xs">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="text-2xl font-bold text-[#1E242B]">
                 {selectedParty.name}
               </h2>
@@ -554,9 +705,11 @@ export function DebtsView({
               </span>
             </div>
             {(selectedParty.phone || selectedParty.notes) && (
-              <p className="text-sm text-[#64748B]">
+              <p className="text-sm text-[#475569]">
                 {selectedParty.phone ? (
-                  <span dir="ltr">{selectedParty.phone}</span>
+                  <span dir="ltr" className="font-medium">
+                    {selectedParty.phone}
+                  </span>
                 ) : null}
                 {selectedParty.phone && selectedParty.notes ? ' • ' : ''}
                 {selectedParty.notes}
@@ -565,6 +718,15 @@ export function DebtsView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => openEditPartyModal(selectedParty)}
+              className="inline-flex items-center gap-2 rounded-xl border border-[#DDD5C7] bg-[#FAF7F0] px-3.5 py-2.5 text-sm font-semibold text-[#1E242B] transition hover:border-[#B8860B] hover:bg-[#F4E8C4]/40"
+            >
+              <UserPen className="h-4 w-4 text-[#9A6F08]" />
+              تعديل المعلومات الشخصية
+            </button>
+
             <button
               type="button"
               onClick={() => openPaymentModal(selectedParty, 'cash')}
@@ -599,7 +761,7 @@ export function DebtsView({
             <p className="mt-3 text-2xl font-bold text-[#9A6F08]">
               {formatGrams(totals.remGold)}
             </p>
-            <p className="mt-1.5 text-[11px] text-[#64748B]">
+            <p className="mt-1.5 text-xs text-[#64748B]">
               الديون: {formatGrams(totals.debtGold)} • المسدد:{' '}
               {formatGrams(totals.paidGold)}
             </p>
@@ -617,7 +779,7 @@ export function DebtsView({
             <p className="mt-3 text-2xl font-bold text-emerald-700">
               {formatIQD(totals.remCash)}
             </p>
-            <p className="mt-1.5 text-[11px] text-[#64748B]">
+            <p className="mt-1.5 text-xs text-[#64748B]">
               الديون: {formatIQD(totals.debtCash)} • المسدد:{' '}
               {formatIQD(totals.paidCash)}
             </p>
@@ -658,13 +820,9 @@ export function DebtsView({
                 ) : (
                   selectedPartyRecords.map((rec) => {
                     const isGold = rec.debt_type === 'gold';
-                    const menuOpen = openRecordMenuId === rec.id;
                     return (
                       <tr key={rec.id}>
-                        <td
-                          data-label="التاريخ والوقت"
-                          className="text-xs text-[#64748B]"
-                        >
+                        <td data-label="التاريخ والوقت" className="date-text">
                           {formatDateTime(rec.debt_date)}
                         </td>
                         <td data-label="نوع الدين">
@@ -706,60 +864,38 @@ export function DebtsView({
                           {rec.created_by_name || '—'}
                         </td>
                         <td data-label="إجراءات">
-                          <div className="relative inline-flex items-center gap-1.5">
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
                               onClick={() =>
-                                openPaymentModal(selectedParty, rec.debt_type)
+                                openPaymentModal(
+                                  selectedParty,
+                                  rec.debt_type,
+                                  String(rec.amount)
+                                )
                               }
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
                             >
                               تسديد
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenRecordMenuId(menuOpen ? null : rec.id);
-                              }}
-                              aria-label="خيارات الحركة"
-                              className="rounded-lg border border-[#E8E2D5] p-1 text-[#475569] transition hover:bg-[#F5F1E8]"
-                            >
-                              <MoreVertical className="h-4 w-4" />
-                            </button>
-
-                            {menuOpen && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute left-0 top-full z-30 mt-1 w-36 overflow-hidden rounded-xl border border-[#E8E2D5] bg-white py-1 shadow-lg"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOpenRecordMenuId(null);
-                                    openEditRecordModal(rec);
-                                  }}
-                                  className="flex w-full items-center gap-2 px-3 py-2 text-right text-xs font-medium text-[#1E242B] hover:bg-[#FAF7F0]"
-                                >
-                                  <Pencil className="h-3.5 w-3.5 text-[#9A6F08]" />
-                                  تعديل الحركة
-                                </button>
-                                {canDelete && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOpenRecordMenuId(null);
-                                      setDeleteRecordTarget(rec);
-                                    }}
-                                    className="flex w-full items-center gap-2 px-3 py-2 text-right text-xs font-medium text-red-600 hover:bg-red-50"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                    حذف
-                                  </button>
-                                )}
-                              </div>
-                            )}
+                            <ActionMenu
+                              ariaLabel="خيارات الحركة"
+                              items={[
+                                {
+                                  label: 'تعديل الحركة',
+                                  icon: <Pencil className="h-3.5 w-3.5 text-[#9A6F08]" />,
+                                  onClick: () => openEditRecordModal(rec),
+                                },
+                                {
+                                  label: 'حذف',
+                                  icon: <Trash2 className="h-3.5 w-3.5" />,
+                                  variant: 'danger',
+                                  hidden: !canDelete,
+                                  onClick: () => setDeleteRecordTarget(rec),
+                                },
+                              ]}
+                            />
                           </div>
                         </td>
                       </tr>
@@ -791,16 +927,13 @@ export function DebtsView({
                   <th>المبلغ أو الوزن</th>
                   <th>ملاحظات</th>
                   <th>بواسطة</th>
-                  {canDelete && <th>حذف</th>}
+                  <th>إجراءات</th>
                 </tr>
               </thead>
               <tbody>
                 {selectedPartyPayments.length === 0 ? (
                   <tr>
-                    <td
-                      colSpan={canDelete ? 6 : 5}
-                      className="py-10 text-center text-[#64748B]"
-                    >
+                    <td colSpan={6} className="py-10 text-center text-[#64748B]">
                       <CheckCircle2 className="mx-auto mb-2 h-8 w-8 opacity-30" />
                       لا توجد دفعات تسديد مسجلة حتى الآن.
                     </td>
@@ -810,10 +943,7 @@ export function DebtsView({
                     const isGold = pay.payment_type === 'gold';
                     return (
                       <tr key={pay.id}>
-                        <td
-                          data-label="التاريخ والوقت"
-                          className="text-xs text-[#64748B]"
-                        >
+                        <td data-label="التاريخ والوقت" className="date-text">
                           {formatDateTime(pay.payment_date)}
                         </td>
                         <td data-label="النوع">
@@ -854,18 +984,25 @@ export function DebtsView({
                         >
                           {pay.created_by_name || '—'}
                         </td>
-                        {canDelete && (
-                          <td data-label="حذف">
-                            <button
-                              type="button"
-                              onClick={() => setDeletePaymentTarget(pay)}
-                              aria-label="حذف الدفعة"
-                              className="rounded-lg p-1.5 text-red-600 transition hover:bg-red-50"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </td>
-                        )}
+                        <td data-label="إجراءات">
+                          <ActionMenu
+                            ariaLabel="خيارات التسديدة"
+                            items={[
+                              {
+                                label: 'تعديل التسديدة',
+                                icon: <Pencil className="h-3.5 w-3.5 text-[#9A6F08]" />,
+                                onClick: () => openEditPaymentModal(selectedParty, pay),
+                              },
+                              {
+                                label: 'حذف الدفعة',
+                                icon: <Trash2 className="h-3.5 w-3.5" />,
+                                variant: 'danger',
+                                hidden: !canDelete,
+                                onClick: () => setDeletePaymentTarget(pay),
+                              },
+                            ]}
+                          />
+                        </td>
                       </tr>
                     );
                   })
@@ -926,7 +1063,7 @@ export function DebtsView({
                   required
                   value={debtDate}
                   onChange={(e) => setDebtDate(e.target.value)}
-                  className="sm:col-span-2 w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 text-sm outline-none focus:border-[#B8860B]"
+                  className="date-text sm:col-span-2 w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 outline-none focus:border-[#B8860B]"
                 />
                 <div className="flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3 py-2 text-xs font-medium text-[#475569]">
                   <Clock className="h-3.5 w-3.5 text-[#9A6F08]" />
@@ -1134,14 +1271,29 @@ export function DebtsView({
           </div>
         </ModalDialog>
 
+        {partyModalElement}
         {paymentModalElement}
       </div>
     );
   }
 
   // ============================================================================
-  // Main View: Two Sections + Single-Row List with 3-Option Menu
+  // Main View: Two Sections + Asset Filter + Single-Row List with Portal Menu
   // ============================================================================
+  const filterOptions: { id: DebtAssetFilter; label: string }[] = isCreditorTab
+    ? [
+        { id: 'all', label: 'الكل' },
+        { id: 'cash', label: 'الذين يطلبون كاش' },
+        { id: 'gold', label: 'الذين يطلبون ذهب' },
+        { id: 'both', label: 'الذين يطلبون ذهب و كاش' },
+      ]
+    : [
+        { id: 'all', label: 'الكل' },
+        { id: 'cash', label: 'الي نطلبهم كاش' },
+        { id: 'gold', label: 'الي نطلبهم ذهب' },
+        { id: 'both', label: 'الي نطلبهم كاش و ذهب' },
+      ];
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1170,6 +1322,7 @@ export function DebtsView({
           type="button"
           onClick={() => {
             setActiveTab('creditor');
+            setAssetFilter('all');
             setSearch('');
           }}
           className={`rounded-2xl border-2 p-5 text-right transition ${
@@ -1215,6 +1368,7 @@ export function DebtsView({
           type="button"
           onClick={() => {
             setActiveTab('debtor');
+            setAssetFilter('all');
             setSearch('');
           }}
           className={`rounded-2xl border-2 p-5 text-right transition ${
@@ -1257,27 +1411,50 @@ export function DebtsView({
         </button>
       </div>
 
-      {/* Section Header & Search */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-lg font-bold text-[#1E242B]">
-          {isCreditorTab
-            ? 'قائمة الدائنين (المطلوب علينا)'
-            : 'قائمة المديونين (المطلوب لنا)'}{' '}
-          ({formatNumber(filteredParties.length)})
-        </h3>
-        <div className="relative w-full max-w-sm">
-          <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={
-              isCreditorTab
-                ? 'ابحث باسم الدائن أو الهاتف...'
-                : 'ابحث باسم المديون أو الهاتف...'
-            }
-            className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
-          />
+      {/* Section Header, Search (Name & Phone) & Asset Filter Pills */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-lg font-bold text-[#1E242B]">
+            {isCreditorTab
+              ? 'قائمة الدائنين (المطلوب علينا)'
+              : 'قائمة المديونين (المطلوب لنا)'}{' '}
+            ({formatNumber(filteredParties.length)})
+          </h3>
+          <div className="relative w-full max-w-sm">
+            <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={
+                isCreditorTab
+                  ? 'ابحث باسم الدائن أو رقم الهاتف...'
+                  : 'ابحث باسم المديون أو رقم الهاتف...'
+              }
+              className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
+            />
+          </div>
+        </div>
+
+        {/* Asset Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {filterOptions.map((opt) => {
+            const active = assetFilter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setAssetFilter(opt.id)}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? 'border-[#9A6F08] bg-[#9A6F08] text-white shadow-xs'
+                    : 'border-[#DDD5C7] bg-white text-[#475569] hover:border-[#B8860B] hover:bg-[#FAF7F0]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -1286,21 +1463,25 @@ export function DebtsView({
         <div className="rounded-2xl border border-[#E8E2D5] bg-white py-14 text-center text-[#64748B]">
           <Handshake className="mx-auto mb-2 h-9 w-9 opacity-30" />
           <p className="text-sm">
-            {isCreditorTab
+            {search || assetFilter !== 'all'
+              ? 'لا توجد نتائج مطابقة للبحث أو التصفية المحددة.'
+              : isCreditorTab
               ? 'لا يوجد دائنون مسجلون حتى الآن.'
               : 'لا يوجد مديونون مسجلون حتى الآن.'}
           </p>
-          <button
-            type="button"
-            onClick={openNewPartyModal}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#9A6F08] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7C5807]"
-          >
-            <Plus className="h-4 w-4" />
-            {isCreditorTab ? 'إضافة أول دائن' : 'إضافة أول مديون'}
-          </button>
+          {!search && assetFilter === 'all' && (
+            <button
+              type="button"
+              onClick={openNewPartyModal}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#9A6F08] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7C5807]"
+            >
+              <Plus className="h-4 w-4" />
+              {isCreditorTab ? 'إضافة أول دائن' : 'إضافة أول مديون'}
+            </button>
+          )}
         </div>
       ) : (
-        <div className="rounded-2xl border border-[#E8E2D5] bg-white divide-y divide-[#F1ECE2]">
+        <div className="divide-y divide-[#F1ECE2] rounded-2xl border border-[#E8E2D5] bg-white">
           {filteredParties.map((party) => {
             const totals = partyTotalsMap.get(party.id) || {
               debtGold: 0,
@@ -1311,7 +1492,6 @@ export function DebtsView({
               remCash: 0,
               count: 0,
             };
-            const menuOpen = openPartyMenuId === party.id;
             return (
               <div
                 key={party.id}
@@ -1328,10 +1508,18 @@ export function DebtsView({
               >
                 {/* Name & Totals in a single clean row */}
                 <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-2">
                     <p className="truncate text-sm font-bold text-[#1E242B]">
                       {party.name}
                     </p>
+                    {party.phone && (
+                      <span
+                        dir="ltr"
+                        className="hidden shrink-0 text-xs text-[#64748B] sm:inline"
+                      >
+                        ({party.phone})
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2.5 text-xs sm:gap-4 sm:text-sm">
@@ -1348,167 +1536,37 @@ export function DebtsView({
                   </div>
                 </div>
 
-                {/* 3-Option Menu Button */}
-                <div className="relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setOpenPartyMenuId(menuOpen ? null : party.id);
-                    }}
-                    aria-label="خيارات"
-                    className="rounded-lg border border-transparent p-1.5 text-[#475569] transition hover:border-[#E8E2D5] hover:bg-white"
-                  >
-                    <MoreVertical className="h-4 w-4" />
-                  </button>
-
-                  {menuOpen && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="absolute left-0 top-full z-30 mt-1 w-40 overflow-hidden rounded-xl border border-[#E8E2D5] bg-white py-1 shadow-lg"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenPartyMenuId(null);
-                          openPaymentModal(party, 'cash');
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-right text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        {isCreditorTab ? 'تسديد دفعة' : 'استلام دفعة'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenPartyMenuId(null);
-                          openEditPartyModal(party);
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-right text-xs font-medium text-[#1E242B] hover:bg-[#FAF7F0]"
-                      >
-                        <Pencil className="h-3.5 w-3.5 text-[#9A6F08]" />
-                        تعديل
-                      </button>
-
-                      {canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOpenPartyMenuId(null);
-                            setDeletePartyTarget(party);
-                          }}
-                          className="flex w-full items-center gap-2 px-3 py-2 text-right text-xs font-medium text-red-600 hover:bg-red-50"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          حذف
-                        </button>
-                      )}
-                    </div>
-                  )}
+                {/* Portal 3-Option Menu Button */}
+                <div className="shrink-0">
+                  <ActionMenu
+                    ariaLabel="خيارات الحساب"
+                    items={[
+                      {
+                        label: isCreditorTab ? 'تسديد دفعة' : 'استلام دفعة',
+                        icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+                        variant: 'primary',
+                        onClick: () => openPaymentModal(party, 'cash'),
+                      },
+                      {
+                        label: 'تعديل',
+                        icon: <Pencil className="h-3.5 w-3.5 text-[#9A6F08]" />,
+                        onClick: () => openEditPartyModal(party),
+                      },
+                      {
+                        label: 'حذف',
+                        icon: <Trash2 className="h-3.5 w-3.5" />,
+                        variant: 'danger',
+                        hidden: !canDelete,
+                        onClick: () => setDeletePartyTarget(party),
+                      },
+                    ]}
+                  />
                 </div>
               </div>
             );
           })}
         </div>
       )}
-
-      {/* Add / Edit Creditor / Debtor Modal */}
-      <ModalDialog
-        open={openAddParty}
-        onClose={() => {
-          setOpenAddParty(false);
-          setEditPartyTarget(null);
-        }}
-        title={
-          editPartyTarget
-            ? `تعديل بيانات ${editPartyTarget.party_type === 'creditor' ? 'الدائن' : 'المديون'}`
-            : isCreditorTab
-            ? 'إضافة دائن جديد (المطلوب علينا)'
-            : 'إضافة مديون جديد (المطلوب لنا)'
-        }
-        subtitle={
-          editPartyTarget
-            ? 'تحديث الاسم أو رقم الهاتف أو الملاحظات.'
-            : 'بعد الإضافة اضغط على السطر لتسجيل ديون الذهب أو الكاش.'
-        }
-      >
-        <form onSubmit={handleSaveParty} className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
-              {isCreditorTab ? 'اسم الدائن *' : 'اسم المديون *'}
-            </label>
-            <input
-              type="text"
-              required
-              autoFocus
-              value={partyName}
-              onChange={(e) => setPartyName(e.target.value)}
-              placeholder="الاسم الكامل"
-              className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 text-sm outline-none focus:border-[#B8860B]"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
-              رقم الهاتف (اختياري)
-            </label>
-            <input
-              type="tel"
-              dir="ltr"
-              value={partyPhone}
-              onChange={(e) => setPartyPhone(e.target.value)}
-              placeholder="0770xxxxxxx"
-              className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 text-left text-sm outline-none focus:border-[#B8860B]"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
-              ملاحظات (اختياري)
-            </label>
-            <textarea
-              rows={2}
-              value={partyNotes}
-              onChange={(e) => setPartyNotes(e.target.value)}
-              placeholder="أي ملاحظات إضافية..."
-              className="w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2 text-sm outline-none focus:border-[#B8860B]"
-            />
-          </div>
-
-          {partyError && (
-            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-              {partyError}
-            </p>
-          )}
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => {
-                setOpenAddParty(false);
-                setEditPartyTarget(null);
-              }}
-              className="rounded-xl border border-[#DDD5C7] px-4 py-2 text-sm font-medium text-[#475569] hover:bg-[#F6F2E8]"
-            >
-              إلغاء
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-60"
-            >
-              {saving
-                ? 'جاري الحفظ...'
-                : editPartyTarget
-                ? 'حفظ التعديل'
-                : isCreditorTab
-                ? 'حفظ الدائن'
-                : 'حفظ المديون'}
-            </button>
-          </div>
-        </form>
-      </ModalDialog>
 
       {/* Delete Party Confirmation */}
       <ModalDialog
@@ -1544,6 +1602,7 @@ export function DebtsView({
         </div>
       </ModalDialog>
 
+      {partyModalElement}
       {paymentModalElement}
     </div>
   );

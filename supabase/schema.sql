@@ -16,6 +16,22 @@ create table if not exists public.shops (
   status text not null default 'active' check (status in ('active', 'suspended')),
   cash_balance numeric(18, 2) not null default 0,
   gold_balance numeric(14, 3) not null default 0,
+  subscription_plan_id uuid,
+  subscription_plan_name text default 'باقة تجريبية',
+  subscription_start_date timestamptz default now(),
+  subscription_end_date timestamptz default (now() + interval '30 days'),
+  created_at timestamptz not null default now()
+);
+
+-- 1b. باقات الاشتراك (يتحكم بها السوبر أدمن)
+create table if not exists public.subscription_plans (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  duration_days integer not null default 30,
+  price numeric(18, 2) not null default 0,
+  description text default '',
+  features jsonb not null default '[]'::jsonb,
+  is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
 
@@ -35,6 +51,7 @@ create table if not exists public.profiles (
     "expenses": true,
     "vaults": true,
     "debts": true,
+    "reports": true,
     "delete_invoices": false,
     "manage_users": false
   }'::jsonb,
@@ -226,6 +243,7 @@ alter table public.vault_transactions enable row level security;
 alter table public.debt_parties enable row level security;
 alter table public.debt_records enable row level security;
 alter table public.debt_payments enable row level security;
+alter table public.subscription_plans enable row level security;
 
 -- سياسات جدول المحلات
 create policy "shops_select_own_or_super" on public.shops
@@ -295,3 +313,10 @@ create policy "debt_records_shop_isolation" on public.debt_records
 create policy "debt_payments_shop_isolation" on public.debt_payments
   for all using (public.is_super_admin() or shop_id = public.current_user_shop_id())
   with check (public.is_super_admin() or shop_id = public.current_user_shop_id());
+
+create policy "subscription_plans_select_authenticated" on public.subscription_plans
+  for select using (auth.uid() is not null);
+
+create policy "subscription_plans_super_admin_write" on public.subscription_plans
+  for all using (public.is_super_admin())
+  with check (public.is_super_admin());

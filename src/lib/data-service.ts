@@ -12,6 +12,7 @@ import {
   ScrapInvoice,
   ScrapOperationType,
   Shop,
+  SubscriptionPlan,
   UserPermissions,
   UserProfile,
   VaultDirection,
@@ -37,6 +38,7 @@ interface LocalDatabase {
   debt_parties: DebtParty[];
   debt_records: DebtRecord[];
   debt_payments: DebtPayment[];
+  subscription_plans: SubscriptionPlan[];
 }
 
 export interface ShopBundle {
@@ -51,11 +53,13 @@ export interface ShopBundle {
   debtParties: DebtParty[];
   debtRecords: DebtRecord[];
   debtPayments: DebtPayment[];
+  subscriptionPlans: SubscriptionPlan[];
 }
 
 export interface SuperAdminBundle {
   shops: Shop[];
   profiles: UserProfile[];
+  subscriptionPlans: SubscriptionPlan[];
   totalSalesCount: number;
   totalScrapCount: number;
   totalMerchandiseCount: number;
@@ -69,8 +73,56 @@ function uid(): string {
   return 'id-' + Math.random().toString(36).slice(2, 11) + Date.now().toString(36);
 }
 
+function createDefaultPlans(now: string): SubscriptionPlan[] {
+  return [
+    {
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+      name: 'الباقة الشهرية',
+      duration_days: 30,
+      price: 50000,
+      description: 'مناسبة للبداية وإدارة جميع عمليات المحل الشهرية.',
+      features: [
+        'فواتير البيع والكسر والبضاعة غير محدودة',
+        'إدارة صندوق الكاش وصندوق الوزن',
+        'صفحة الدائنين والمديونين والتقارير',
+      ],
+      is_active: true,
+      created_at: now,
+    },
+    {
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2',
+      name: 'الباقة نصف السنوية',
+      duration_days: 180,
+      price: 250000,
+      description: 'توفير ممتاز لمدة 6 أشهر مع كامل المزايا.',
+      features: [
+        'كامل مزايا الباقة الشهرية',
+        'عدد غير محدود من الموظفين والصلاحيات',
+        'دعم فني أولوية وتحديثات مجانية',
+      ],
+      is_active: true,
+      created_at: now,
+    },
+    {
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3',
+      name: 'الباقة السنوية',
+      duration_days: 365,
+      price: 450000,
+      description: 'أفضل قيمة سنوية لمحلات الذهب والمجوهرات.',
+      features: [
+        'كامل مزايا المنصة طوال العام',
+        'نسخ احتياطي سحابي مستمر',
+        'دعم فني مباشر وتخصيص أولوية',
+      ],
+      is_active: true,
+      created_at: now,
+    },
+  ];
+}
+
 function createSeedDatabase(): LocalDatabase {
   const now = new Date().toISOString();
+  const in30Days = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   const shop1Id = '11111111-1111-4111-8111-111111111111';
   const shop2Id = '22222222-2222-4222-8222-222222222222';
   const superAdminId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -93,6 +145,10 @@ function createSeedDatabase(): LocalDatabase {
         status: 'active',
         cash_balance: 50000000,
         gold_balance: 1250.5,
+        subscription_plan_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+        subscription_plan_name: 'الباقة الشهرية',
+        subscription_start_date: now,
+        subscription_end_date: in30Days,
         created_at: now,
       },
       {
@@ -105,6 +161,10 @@ function createSeedDatabase(): LocalDatabase {
         status: 'active',
         cash_balance: 28500000,
         gold_balance: 840.25,
+        subscription_plan_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+        subscription_plan_name: 'الباقة الشهرية',
+        subscription_start_date: now,
+        subscription_end_date: in30Days,
         created_at: now,
       },
     ],
@@ -221,6 +281,7 @@ function createSeedDatabase(): LocalDatabase {
     debt_parties: [],
     debt_records: [],
     debt_payments: [],
+    subscription_plans: createDefaultPlans(now),
   };
 }
 
@@ -246,6 +307,10 @@ function readLocalDB(): LocalDatabase {
       debt_parties: parsed.debt_parties || [],
       debt_records: parsed.debt_records || [],
       debt_payments: parsed.debt_payments || [],
+      subscription_plans:
+        parsed.subscription_plans && parsed.subscription_plans.length > 0
+          ? parsed.subscription_plans
+          : createDefaultPlans(new Date().toISOString()),
     };
   } catch {
     const seed = createSeedDatabase();
@@ -436,6 +501,7 @@ export async function registerNewShop(
       expenses: true,
       vaults: true,
       debts: true,
+      reports: true,
       delete_invoices: true,
       manage_users: true,
     };
@@ -513,6 +579,7 @@ export async function registerNewShop(
   const shopId = uid();
   const userId = uid();
 
+  const in30Days = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   const newShop: Shop = {
     id: shopId,
     name: payload.shopName.trim(),
@@ -523,6 +590,10 @@ export async function registerNewShop(
     status: 'active',
     cash_balance: round2(payload.initialCash || 0),
     gold_balance: round3(payload.initialGold || 0),
+    subscription_plan_id: null,
+    subscription_plan_name: 'باقة تجريبية',
+    subscription_start_date: now,
+    subscription_end_date: in30Days,
     created_at: now,
   };
 
@@ -541,6 +612,7 @@ export async function registerNewShop(
       expenses: true,
       vaults: true,
       debts: true,
+      reports: true,
       delete_invoices: true,
       manage_users: true,
     },
@@ -618,6 +690,7 @@ export async function getShopBundle(shopId: string): Promise<ShopBundle | null> 
       debtPartiesRes,
       debtRecordsRes,
       debtPaymentsRes,
+      plansRes,
     ] = await Promise.all([
       sb.from('shops').select('*').eq('id', shopId).single(),
       sb.from('profiles').select('*').eq('shop_id', shopId).order('created_at', { ascending: false }),
@@ -630,6 +703,7 @@ export async function getShopBundle(shopId: string): Promise<ShopBundle | null> 
       sb.from('debt_parties').select('*').eq('shop_id', shopId).order('created_at', { ascending: false }),
       sb.from('debt_records').select('*').eq('shop_id', shopId).order('debt_date', { ascending: false }),
       sb.from('debt_payments').select('*').eq('shop_id', shopId).order('payment_date', { ascending: false }),
+      sb.from('subscription_plans').select('*').order('price', { ascending: true }),
     ]);
 
     if (!shopRes.data) return null;
@@ -678,6 +752,12 @@ export async function getShopBundle(shopId: string): Promise<ShopBundle | null> 
         ...p,
         amount: Number(p.amount),
       })),
+      subscriptionPlans: ((plansRes.data || []) as SubscriptionPlan[]).map((pl) => ({
+        ...pl,
+        price: Number(pl.price),
+        duration_days: Number(pl.duration_days),
+        features: Array.isArray(pl.features) ? pl.features : [],
+      })),
     };
   }
 
@@ -696,15 +776,17 @@ export async function getShopBundle(shopId: string): Promise<ShopBundle | null> 
     debtParties: db.debt_parties.filter((p) => p.shop_id === shopId),
     debtRecords: db.debt_records.filter((r) => r.shop_id === shopId),
     debtPayments: db.debt_payments.filter((p) => p.shop_id === shopId),
+    subscriptionPlans: db.subscription_plans,
   };
 }
 
 export async function getSuperAdminBundle(): Promise<SuperAdminBundle> {
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
-    const [shopsRes, profRes, salesRes, scrapRes, merchRes, expRes] = await Promise.all([
+    const [shopsRes, profRes, plansRes, salesRes, scrapRes, merchRes, expRes] = await Promise.all([
       sb.from('shops').select('*').order('created_at', { ascending: false }),
       sb.from('profiles').select('*').order('created_at', { ascending: false }),
+      sb.from('subscription_plans').select('*').order('price', { ascending: true }),
       sb.from('sales_invoices').select('id', { count: 'exact', head: true }),
       sb.from('scrap_invoices').select('id', { count: 'exact', head: true }),
       sb.from('merchandise_invoices').select('id', { count: 'exact', head: true }),
@@ -718,6 +800,12 @@ export async function getSuperAdminBundle(): Promise<SuperAdminBundle> {
         gold_balance: Number(s.gold_balance),
       })),
       profiles: (profRes.data || []) as UserProfile[],
+      subscriptionPlans: ((plansRes.data || []) as SubscriptionPlan[]).map((pl) => ({
+        ...pl,
+        price: Number(pl.price),
+        duration_days: Number(pl.duration_days),
+        features: Array.isArray(pl.features) ? pl.features : [],
+      })),
       totalSalesCount: salesRes.count || 0,
       totalScrapCount: scrapRes.count || 0,
       totalMerchandiseCount: merchRes.count || 0,
@@ -729,6 +817,7 @@ export async function getSuperAdminBundle(): Promise<SuperAdminBundle> {
   return {
     shops: db.shops,
     profiles: db.profiles,
+    subscriptionPlans: db.subscription_plans,
     totalSalesCount: db.sales_invoices.length,
     totalScrapCount: db.scrap_invoices.length,
     totalMerchandiseCount: db.merchandise_invoices.length,
@@ -2142,4 +2231,638 @@ export async function deleteDebtPayment(
     txDate: now,
     createdByName: user.full_name,
   });
+}
+
+export async function updateDebtPayment(
+  user: UserProfile,
+  party: DebtParty,
+  oldPayment: DebtPayment,
+  payload: {
+    paymentType: DebtAssetType;
+    amount: number;
+    notes: string;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+  const isCreditor = party.party_type === 'creditor';
+  const cleanAmount =
+    payload.paymentType === 'gold' ? round3(payload.amount) : round2(payload.amount);
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb
+      .from('debt_payments')
+      .update({
+        payment_type: payload.paymentType,
+        amount: cleanAmount,
+        notes: payload.notes.trim(),
+      })
+      .eq('id', oldPayment.id);
+  } else {
+    const db = readLocalDB();
+    const target = db.debt_payments.find((p) => p.id === oldPayment.id);
+    if (target) {
+      target.payment_type = payload.paymentType;
+      target.amount = cleanAmount;
+      target.notes = payload.notes.trim();
+      writeLocalDB(db);
+    }
+  }
+
+  if (oldPayment.payment_type === payload.paymentType) {
+    const diff =
+      payload.paymentType === 'gold'
+        ? round3(cleanAmount - oldPayment.amount)
+        : round2(cleanAmount - oldPayment.amount);
+    if (diff !== 0) {
+      // Creditor payment is 'out': increase means more 'out', decrease means 'in'
+      // Debtor receipt is 'in': increase means more 'in', decrease means 'out'
+      const direction: VaultDirection = isCreditor
+        ? diff > 0
+          ? 'out'
+          : 'in'
+        : diff > 0
+        ? 'in'
+        : 'out';
+      await recordVaultMovement({
+        shopId: user.shop_id,
+        vaultType: payload.paymentType,
+        direction,
+        amount: Math.abs(diff),
+        sourceType: isCreditor ? 'debt_payment_out' : 'debt_payment_in',
+        sourceId: oldPayment.id,
+        partyName: party.name,
+        notes: `تعديل ${isCreditor ? 'تسديد دفعة' : 'استلام دفعة'} (${payload.notes.trim() || 'تعديل القيمة'})`,
+        txDate: now,
+        createdByName: user.full_name,
+      });
+    }
+  } else {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: oldPayment.payment_type,
+      direction: isCreditor ? 'in' : 'out',
+      amount: oldPayment.amount,
+      sourceType: 'reversal',
+      sourceId: oldPayment.id,
+      partyName: party.name,
+      notes: 'تعديل نوع الدفعة (عكس الحركة السابقة)',
+      txDate: now,
+      createdByName: user.full_name,
+    });
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: payload.paymentType,
+      direction: isCreditor ? 'out' : 'in',
+      amount: cleanAmount,
+      sourceType: isCreditor ? 'debt_payment_out' : 'debt_payment_in',
+      sourceId: oldPayment.id,
+      partyName: party.name,
+      notes: `تعديل نوع الدفعة (${payload.notes.trim() || (payload.paymentType === 'gold' ? 'ذهب' : 'كاش')})`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  }
+}
+
+// ============================================================================
+// 6. تعديل الفواتير والمصاريف (مع مزامنة الصناديق والديون الآجلة)
+// ============================================================================
+
+export async function updateSalesInvoice(
+  user: UserProfile,
+  oldInvoice: SalesInvoice,
+  payload: {
+    customerName: string;
+    customerPhone: string;
+    customerAddress: string;
+    notes: string;
+    weight: number;
+    gramPrice: number;
+    laborPrice: number;
+    paymentMethod: PaymentMethod;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+  const nextWeight = round3(payload.weight);
+  const nextGram = round2(payload.gramPrice);
+  const nextLabor = round2(payload.laborPrice);
+  const nextTotal = round2((nextGram + nextLabor) * nextWeight);
+  const oldCredit = oldInvoice.payment_method === 'credit';
+  const nextCredit = payload.paymentMethod === 'credit';
+  const cleanName = payload.customerName.trim();
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const baseUpdate = {
+      customer_name: cleanName,
+      customer_phone: payload.customerPhone.trim(),
+      customer_address: payload.customerAddress.trim(),
+      notes: payload.notes.trim(),
+      weight: nextWeight,
+      gram_price: nextGram,
+      labor_price: nextLabor,
+      total_amount: nextTotal,
+    };
+    const { error } = await sb
+      .from('sales_invoices')
+      .update({ ...baseUpdate, payment_method: payload.paymentMethod })
+      .eq('id', oldInvoice.id);
+    if (error) {
+      await sb.from('sales_invoices').update(baseUpdate).eq('id', oldInvoice.id);
+    }
+  } else {
+    const db = readLocalDB();
+    const target = db.sales_invoices.find((i) => i.id === oldInvoice.id);
+    if (target) {
+      target.customer_name = cleanName;
+      target.customer_phone = payload.customerPhone.trim();
+      target.customer_address = payload.customerAddress.trim();
+      target.notes = payload.notes.trim();
+      target.weight = nextWeight;
+      target.gram_price = nextGram;
+      target.labor_price = nextLabor;
+      target.total_amount = nextTotal;
+      target.payment_method = payload.paymentMethod;
+      writeLocalDB(db);
+    }
+  }
+
+  // Sync Gold Vault (sale deducts weight)
+  const weightDiff = round3(nextWeight - oldInvoice.weight);
+  if (weightDiff !== 0) {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'gold',
+      direction: weightDiff > 0 ? 'out' : 'in',
+      amount: Math.abs(weightDiff),
+      sourceType: 'sale',
+      sourceId: oldInvoice.id,
+      partyName: cleanName,
+      notes: `تعديل وزن فاتورة بيع (${formatNumber(nextWeight)} غم)`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  }
+
+  // Sync Cash Vault & Auto Credit Debt
+  if (!oldCredit && !nextCredit) {
+    const cashDiff = round2(nextTotal - oldInvoice.total_amount);
+    if (cashDiff !== 0) {
+      await recordVaultMovement({
+        shopId: user.shop_id,
+        vaultType: 'cash',
+        direction: cashDiff > 0 ? 'in' : 'out',
+        amount: Math.abs(cashDiff),
+        sourceType: 'sale',
+        sourceId: oldInvoice.id,
+        partyName: cleanName,
+        notes: 'تعديل مبلغ فاتورة بيع',
+        txDate: now,
+        createdByName: user.full_name,
+      });
+    }
+  } else if (!oldCredit && nextCredit) {
+    // Switched cash -> credit
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: 'out',
+      amount: oldInvoice.total_amount,
+      sourceType: 'reversal',
+      sourceId: oldInvoice.id,
+      partyName: cleanName,
+      notes: 'تحويل فاتورة بيع إلى آجل',
+      txDate: now,
+      createdByName: user.full_name,
+    });
+    await createAutoCreditDebt(user, {
+      partyType: 'debtor',
+      partyName: cleanName,
+      partyPhone: payload.customerPhone.trim(),
+      amount: nextTotal,
+      notes: payload.notes.trim() || `فاتورة بيع آجل (${formatNumber(nextWeight)} غم)`,
+      debtDate: oldInvoice.invoice_date,
+      sourceInvoiceId: oldInvoice.id,
+    });
+  } else if (oldCredit && !nextCredit) {
+    // Switched credit -> cash
+    await deleteAutoCreditDebtByInvoiceId(user, oldInvoice.id);
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: 'in',
+      amount: nextTotal,
+      sourceType: 'sale',
+      sourceId: oldInvoice.id,
+      partyName: cleanName,
+      notes: 'تحويل فاتورة بيع إلى نقدي',
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  } else {
+    // Both credit: recreate linked auto credit debt with updated amount/name
+    await deleteAutoCreditDebtByInvoiceId(user, oldInvoice.id);
+    await createAutoCreditDebt(user, {
+      partyType: 'debtor',
+      partyName: cleanName,
+      partyPhone: payload.customerPhone.trim(),
+      amount: nextTotal,
+      notes: payload.notes.trim() || `فاتورة بيع آجل (${formatNumber(nextWeight)} غم)`,
+      debtDate: oldInvoice.invoice_date,
+      sourceInvoiceId: oldInvoice.id,
+    });
+  }
+}
+
+export async function updateScrapInvoice(
+  user: UserProfile,
+  oldInvoice: ScrapInvoice,
+  payload: {
+    operationType: ScrapOperationType;
+    partyName: string;
+    notes: string;
+    weight: number;
+    gramPrice: number;
+    paymentMethod: PaymentMethod;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+  const nextWeight = round3(payload.weight);
+  const nextGram = round2(payload.gramPrice);
+  const nextTotal = round2(nextWeight * nextGram);
+  const cleanName = payload.partyName.trim();
+  const oldSell = oldInvoice.operation_type === 'sell';
+  const nextSell = payload.operationType === 'sell';
+  const oldCredit = oldInvoice.payment_method === 'credit';
+  const nextCredit = payload.paymentMethod === 'credit';
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const baseUpdate = {
+      operation_type: payload.operationType,
+      party_name: cleanName,
+      notes: payload.notes.trim(),
+      weight: nextWeight,
+      gram_price: nextGram,
+      total_amount: nextTotal,
+    };
+    const { error } = await sb
+      .from('scrap_invoices')
+      .update({ ...baseUpdate, payment_method: payload.paymentMethod })
+      .eq('id', oldInvoice.id);
+    if (error) {
+      await sb.from('scrap_invoices').update(baseUpdate).eq('id', oldInvoice.id);
+    }
+  } else {
+    const db = readLocalDB();
+    const target = db.scrap_invoices.find((i) => i.id === oldInvoice.id);
+    if (target) {
+      target.operation_type = payload.operationType;
+      target.party_name = cleanName;
+      target.notes = payload.notes.trim();
+      target.weight = nextWeight;
+      target.gram_price = nextGram;
+      target.total_amount = nextTotal;
+      target.payment_method = payload.paymentMethod;
+      writeLocalDB(db);
+    }
+  }
+
+  // Net gold delta (sell = -weight, buy = +weight)
+  const oldGoldEffect = oldSell ? -oldInvoice.weight : oldInvoice.weight;
+  const nextGoldEffect = nextSell ? -nextWeight : nextWeight;
+  const goldDelta = round3(nextGoldEffect - oldGoldEffect);
+  if (goldDelta !== 0) {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'gold',
+      direction: goldDelta > 0 ? 'in' : 'out',
+      amount: Math.abs(goldDelta),
+      sourceType: nextSell ? 'scrap_sell' : 'scrap_buy',
+      sourceId: oldInvoice.id,
+      partyName: cleanName,
+      notes: `تعديل فاتورة كسر (${nextSell ? 'بيع' : 'شراء'})`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  }
+
+  // Net cash delta (cash sell = +total, cash buy = -total, credit = 0)
+  const oldCashEffect = oldCredit ? 0 : oldSell ? oldInvoice.total_amount : -oldInvoice.total_amount;
+  const nextCashEffect = nextCredit ? 0 : nextSell ? nextTotal : -nextTotal;
+  const cashDelta = round2(nextCashEffect - oldCashEffect);
+  if (cashDelta !== 0) {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: cashDelta > 0 ? 'in' : 'out',
+      amount: Math.abs(cashDelta),
+      sourceType: nextSell ? 'scrap_sell' : 'scrap_buy',
+      sourceId: oldInvoice.id,
+      partyName: cleanName,
+      notes: `تعديل فاتورة كسر (${nextSell ? 'بيع' : 'شراء'})`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  }
+
+  // Update auto credit debt
+  if (oldCredit) {
+    await deleteAutoCreditDebtByInvoiceId(user, oldInvoice.id);
+  }
+  if (nextCredit) {
+    await createAutoCreditDebt(user, {
+      partyType: nextSell ? 'debtor' : 'creditor',
+      partyName: cleanName,
+      partyPhone: '',
+      amount: nextTotal,
+      notes:
+        payload.notes.trim() ||
+        `فاتورة كسر ${nextSell ? 'بيع' : 'شراء'} آجل (${formatNumber(nextWeight)} غم)`,
+      debtDate: oldInvoice.invoice_date,
+      sourceInvoiceId: oldInvoice.id,
+    });
+  }
+}
+
+export async function updateMerchandiseInvoice(
+  user: UserProfile,
+  oldInvoice: MerchandiseInvoice,
+  payload: {
+    supplierName: string;
+    notes: string;
+    weight: number;
+    laborPrice: number;
+    paymentMethod: PaymentMethod;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+  const nextWeight = round3(payload.weight);
+  const nextLabor = round2(payload.laborPrice);
+  const nextTotal = round2(nextWeight * nextLabor);
+  const cleanSupplier = payload.supplierName.trim() || 'فاتورة بضاعة';
+  const oldCredit = oldInvoice.payment_method === 'credit';
+  const nextCredit = payload.paymentMethod === 'credit';
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const baseUpdate = {
+      supplier_name: cleanSupplier,
+      notes: payload.notes.trim(),
+      weight: nextWeight,
+      labor_price: nextLabor,
+      total_amount: nextTotal,
+    };
+    const { error } = await sb
+      .from('merchandise_invoices')
+      .update({ ...baseUpdate, payment_method: payload.paymentMethod })
+      .eq('id', oldInvoice.id);
+    if (error) {
+      await sb.from('merchandise_invoices').update(baseUpdate).eq('id', oldInvoice.id);
+    }
+  } else {
+    const db = readLocalDB();
+    const target = db.merchandise_invoices.find((i) => i.id === oldInvoice.id);
+    if (target) {
+      target.supplier_name = cleanSupplier;
+      target.notes = payload.notes.trim();
+      target.weight = nextWeight;
+      target.labor_price = nextLabor;
+      target.total_amount = nextTotal;
+      target.payment_method = payload.paymentMethod;
+      writeLocalDB(db);
+    }
+  }
+
+  // Cash effect (cash merchandise = -total, credit = 0)
+  const oldCashEffect = oldCredit ? 0 : -oldInvoice.total_amount;
+  const nextCashEffect = nextCredit ? 0 : -nextTotal;
+  const cashDelta = round2(nextCashEffect - oldCashEffect);
+  if (cashDelta !== 0) {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: cashDelta > 0 ? 'in' : 'out',
+      amount: Math.abs(cashDelta),
+      sourceType: 'merchandise',
+      sourceId: oldInvoice.id,
+      partyName: cleanSupplier,
+      notes: 'تعديل فاتورة بضاعة',
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  }
+
+  if (oldCredit) {
+    await deleteAutoCreditDebtByInvoiceId(user, oldInvoice.id);
+  }
+  if (nextCredit) {
+    await createAutoCreditDebt(user, {
+      partyType: 'creditor',
+      partyName: cleanSupplier,
+      partyPhone: '',
+      amount: nextTotal,
+      notes:
+        payload.notes.trim() ||
+        `فاتورة بضاعة آجل (${formatNumber(nextWeight)} غم × ${formatNumber(nextLabor)})`,
+      debtDate: oldInvoice.invoice_date,
+      sourceInvoiceId: oldInvoice.id,
+    });
+  }
+}
+
+export async function updateExpense(
+  user: UserProfile,
+  oldExpense: Expense,
+  payload: {
+    notes: string;
+    categoryId: string | null;
+    categoryName: string;
+    amount: number;
+  }
+): Promise<void> {
+  if (!user.shop_id) return;
+  const now = new Date().toISOString();
+  const nextAmt = round2(payload.amount);
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb
+      .from('expenses')
+      .update({
+        notes: payload.notes.trim(),
+        category_id: payload.categoryId,
+        category_name: payload.categoryName,
+        amount: nextAmt,
+      })
+      .eq('id', oldExpense.id);
+  } else {
+    const db = readLocalDB();
+    const target = db.expenses.find((e) => e.id === oldExpense.id);
+    if (target) {
+      target.notes = payload.notes.trim();
+      target.category_id = payload.categoryId;
+      target.category_name = payload.categoryName;
+      target.amount = nextAmt;
+      writeLocalDB(db);
+    }
+  }
+
+  const diff = round2(nextAmt - oldExpense.amount);
+  if (diff !== 0) {
+    await recordVaultMovement({
+      shopId: user.shop_id,
+      vaultType: 'cash',
+      direction: diff > 0 ? 'out' : 'in',
+      amount: Math.abs(diff),
+      sourceType: 'expense',
+      sourceId: oldExpense.id,
+      partyName: payload.categoryName,
+      notes: `تعديل مصروف (${payload.notes.trim() || payload.categoryName})`,
+      txDate: now,
+      createdByName: user.full_name,
+    });
+  }
+}
+
+// ============================================================================
+// 7. إدارة باقات واشتراكات المحلات (Super Admin & Subscribers)
+// ============================================================================
+
+export async function createSubscriptionPlan(payload: {
+  name: string;
+  durationDays: number;
+  price: number;
+  description: string;
+  features: string[];
+  isActive: boolean;
+}): Promise<{ error?: string }> {
+  const cleanName = payload.name.trim();
+  if (!cleanName) return { error: 'يرجى إدخال اسم الباقة.' };
+  const now = new Date().toISOString();
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { error } = await sb.from('subscription_plans').insert({
+      name: cleanName,
+      duration_days: Math.max(1, Math.round(payload.durationDays)),
+      price: round2(payload.price),
+      description: payload.description.trim(),
+      features: payload.features,
+      is_active: payload.isActive,
+    });
+    if (error) return { error: error.message };
+    return {};
+  }
+
+  const db = readLocalDB();
+  db.subscription_plans.push({
+    id: uid(),
+    name: cleanName,
+    duration_days: Math.max(1, Math.round(payload.durationDays)),
+    price: round2(payload.price),
+    description: payload.description.trim(),
+    features: payload.features,
+    is_active: payload.isActive,
+    created_at: now,
+  });
+  writeLocalDB(db);
+  return {};
+}
+
+export async function updateSubscriptionPlan(
+  planId: string,
+  payload: {
+    name: string;
+    durationDays: number;
+    price: number;
+    description: string;
+    features: string[];
+    isActive: boolean;
+  }
+): Promise<{ error?: string }> {
+  const cleanName = payload.name.trim();
+  if (!cleanName) return { error: 'يرجى إدخال اسم الباقة.' };
+
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { error } = await sb
+      .from('subscription_plans')
+      .update({
+        name: cleanName,
+        duration_days: Math.max(1, Math.round(payload.durationDays)),
+        price: round2(payload.price),
+        description: payload.description.trim(),
+        features: payload.features,
+        is_active: payload.isActive,
+      })
+      .eq('id', planId);
+    if (error) return { error: error.message };
+    return {};
+  }
+
+  const db = readLocalDB();
+  const target = db.subscription_plans.find((p) => p.id === planId);
+  if (target) {
+    target.name = cleanName;
+    target.duration_days = Math.max(1, Math.round(payload.durationDays));
+    target.price = round2(payload.price);
+    target.description = payload.description.trim();
+    target.features = payload.features;
+    target.is_active = payload.isActive;
+    writeLocalDB(db);
+  }
+  return {};
+}
+
+export async function deleteSubscriptionPlan(planId: string): Promise<void> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    await sb.from('subscription_plans').delete().eq('id', planId);
+    return;
+  }
+  const db = readLocalDB();
+  db.subscription_plans = db.subscription_plans.filter((p) => p.id !== planId);
+  writeLocalDB(db);
+}
+
+export async function assignShopSubscription(
+  shopId: string,
+  payload: {
+    planId: string | null;
+    planName: string;
+    startDate: string;
+    endDate: string;
+  }
+): Promise<{ error?: string }> {
+  if (isSupabaseConfigured()) {
+    const sb = getSupabaseClient()!;
+    const { error } = await sb
+      .from('shops')
+      .update({
+        subscription_plan_id: payload.planId,
+        subscription_plan_name: payload.planName,
+        subscription_start_date: payload.startDate,
+        subscription_end_date: payload.endDate,
+      })
+      .eq('id', shopId);
+    if (error) return { error: error.message };
+    return {};
+  }
+
+  const db = readLocalDB();
+  const shop = db.shops.find((s) => s.id === shopId);
+  if (shop) {
+    shop.subscription_plan_id = payload.planId;
+    shop.subscription_plan_name = payload.planName;
+    shop.subscription_start_date = payload.startDate;
+    shop.subscription_end_date = payload.endDate;
+    writeLocalDB(db);
+  }
+  return {};
 }

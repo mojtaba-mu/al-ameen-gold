@@ -80,6 +80,49 @@ export function getTodayDateLocal(): string {
   return local.toISOString().slice(0, 10);
 }
 
+export function getMonthStartDateLocal(): string {
+  const today = getTodayDateLocal();
+  return `${today.slice(0, 8)}01`;
+}
+
+export function getRelativeDateLocal(daysOffset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysOffset);
+  const offset = d.getTimezoneOffset();
+  const local = new Date(d.getTime() - offset * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+export function toLocalDateKey(iso: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const offset = date.getTimezoneOffset();
+  const local = new Date(date.getTime() - offset * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+export function isWithinDateRange(
+  iso: string,
+  fromDate: string,
+  toDate: string
+): boolean {
+  if (!fromDate && !toDate) return true;
+  const key = toLocalDateKey(iso);
+  if (!key) return false;
+  if (fromDate && key < fromDate) return false;
+  if (toDate && key > toDate) return false;
+  return true;
+}
+
+export function getSubscriptionDaysRemaining(endIso?: string | null): number | null {
+  if (!endIso) return null;
+  const end = new Date(endIso);
+  if (Number.isNaN(end.getTime())) return null;
+  const diffMs = end.getTime() - Date.now();
+  return Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+}
+
 export function combineDateWithCurrentTime(dateStr: string): string {
   const now = new Date();
   if (!dateStr) return now.toISOString();

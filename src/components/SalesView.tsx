@@ -1,14 +1,21 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Clock, Plus, Receipt, Search, Trash2 } from 'lucide-react';
-import { createSalesInvoice, deleteSalesInvoice } from '@/lib/data-service';
+import React, { useEffect, useState } from 'react';
+import { Clock, Pencil, Plus, Receipt, Search, Trash2 } from 'lucide-react';
+import {
+  createSalesInvoice,
+  deleteSalesInvoice,
+  updateSalesInvoice,
+} from '@/lib/data-service';
 import {
   formatDateTime,
   formatGrams,
   formatIQD,
+  isWithinDateRange,
 } from '@/lib/format';
 import { PaymentMethod, SalesInvoice, UserProfile } from '@/types';
+import { ActionMenu } from './ui/ActionMenu';
+import { DateFilterBar } from './ui/DateFilterBar';
 import { ModalDialog } from './ui/ModalDialog';
 import { NumericInput } from './ui/NumericInput';
 
@@ -16,12 +23,23 @@ interface SalesViewProps {
   user: UserProfile;
   invoices: SalesInvoice[];
   onRefresh: () => Promise<void>;
+  autoOpenNew?: boolean;
+  onConsumedAutoOpen?: () => void;
 }
 
-export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
-  const [openModal, setOpenModal] = useState(false);
+export function SalesView({
+  user,
+  invoices,
+  onRefresh,
+  autoOpenNew,
+  onConsumedAutoOpen,
+}: SalesViewProps) {
+  const [openModal, setOpenModal] = useState(() => Boolean(autoOpenNew));
+  const [editTarget, setEditTarget] = useState<SalesInvoice | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SalesInvoice | null>(null);
   const [search, setSearch] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Form fields
@@ -44,6 +62,7 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
   const canDelete = user.role === 'shop_admin' || user.permissions.delete_invoices;
 
   const openNew = () => {
+    setEditTarget(null);
     setAutoNowPreview(new Date().toISOString());
     setCustomerName('');
     setCustomerPhone('');
@@ -56,23 +75,57 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
     setOpenModal(true);
   };
 
+  const openEdit = (inv: SalesInvoice) => {
+    setEditTarget(inv);
+    setAutoNowPreview(inv.invoice_date);
+    setCustomerName(inv.customer_name);
+    setCustomerPhone(inv.customer_phone || '');
+    setCustomerAddress(inv.customer_address || '');
+    setNotes(inv.notes || '');
+    setWeight(String(inv.weight));
+    setGramPrice(String(inv.gram_price));
+    setLaborPrice(String(inv.labor_price));
+    setPaymentMethod(inv.payment_method || 'cash');
+    setOpenModal(true);
+  };
+
+  useEffect(() => {
+    if (autoOpenNew) {
+      onConsumedAutoOpen?.();
+    }
+  }, [autoOpenNew, onConsumedAutoOpen]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerName.trim() || w <= 0 || g <= 0 || laborPrice === '' || l < 0) return;
     setSaving(true);
-    await createSalesInvoice(user, {
-      invoiceDate: new Date().toISOString(),
-      customerName,
-      customerPhone,
-      customerAddress,
-      notes,
-      weight: w,
-      gramPrice: g,
-      laborPrice: l,
-      paymentMethod,
-    });
+    if (editTarget) {
+      await updateSalesInvoice(user, editTarget, {
+        customerName,
+        customerPhone,
+        customerAddress,
+        notes,
+        weight: w,
+        gramPrice: g,
+        laborPrice: l,
+        paymentMethod,
+      });
+    } else {
+      await createSalesInvoice(user, {
+        invoiceDate: new Date().toISOString(),
+        customerName,
+        customerPhone,
+        customerAddress,
+        notes,
+        weight: w,
+        gramPrice: g,
+        laborPrice: l,
+        paymentMethod,
+      });
+    }
     setSaving(false);
     setOpenModal(false);
+    setEditTarget(null);
     await onRefresh();
   };
 
@@ -87,9 +140,10 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
 
   const filtered = invoices.filter(
     (inv) =>
-      inv.customer_name.toLowerCase().includes(search.toLowerCase()) ||
-      inv.customer_phone.includes(search) ||
-      inv.notes.toLowerCase().includes(search.toLowerCase())
+      isWithinDateRange(inv.invoice_date, fromDate, toDate) &&
+      (inv.customer_name.toLowerCase().includes(search.toLowerCase()) ||
+        inv.customer_phone.includes(search) ||
+        inv.notes.toLowerCase().includes(search.toLowerCase()))
   );
 
   return (
@@ -112,15 +166,26 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
         </button>
       </div>
 
-      {/* Search Bar */}
-      <div className="relative max-w-md">
-        <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="ابحث باسم الزبون، الرقم، أو الملاحظات..."
-          className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
+      {/* Search & Date Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full max-w-sm">
+          <Search className="pointer-events-none absolute right-3.5 top-3 h-4 w-4 text-[#94A3B8]" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="ابحث باسم الزبون، الرقم، أو الملاحظات..."
+            className="w-full rounded-xl border border-[#DDD5C7] bg-white py-2.5 pr-10 pl-4 text-sm outline-none focus:border-[#B8860B]"
+          />
+        </div>
+
+        <DateFilterBar
+          fromDate={fromDate}
+          toDate={toDate}
+          onChange={(f, t) => {
+            setFromDate(f);
+            setToDate(t);
+          }}
         />
       </div>
 
@@ -142,21 +207,21 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
               <th>سعر الأجور</th>
               <th>الإجمالي (د.ع)</th>
               <th>ملاحظات</th>
-              {canDelete && <th>حذف</th>}
+              <th>إجراءات</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={canDelete ? 9 : 8} className="py-12 text-center text-[#64748B]">
+                <td colSpan={9} className="py-12 text-center text-[#64748B]">
                   <Receipt className="mx-auto mb-2 h-8 w-8 opacity-30" />
-                  لا توجد فواتير بيع مسجلة حتى الآن.
+                  لا توجد فواتير بيع مطابقة للبحث أو التاريخ المحدد.
                 </td>
               </tr>
             ) : (
               filtered.map((inv) => (
                 <tr key={inv.id}>
-                  <td data-label="التاريخ" className="text-xs text-[#64748B]">
+                  <td data-label="التاريخ" className="date-text">
                     {formatDateTime(inv.invoice_date)}
                   </td>
                   <td data-label="اسم الزبون" className="font-semibold text-[#1E242B]">
@@ -188,18 +253,25 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
                   <td data-label="ملاحظات" className="max-w-[180px] text-xs text-[#475569]">
                     {inv.notes || '—'}
                   </td>
-                  {canDelete && (
-                    <td data-label="حذف">
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(inv)}
-                        aria-label="حذف الفاتورة"
-                        className="rounded-lg p-1.5 text-red-600 transition hover:bg-red-50"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </td>
-                  )}
+                  <td data-label="إجراءات">
+                    <ActionMenu
+                      ariaLabel="خيارات الفاتورة"
+                      items={[
+                        {
+                          label: 'تعديل الفاتورة',
+                          icon: <Pencil className="h-3.5 w-3.5 text-[#9A6F08]" />,
+                          onClick: () => openEdit(inv),
+                        },
+                        {
+                          label: 'حذف الفاتورة',
+                          icon: <Trash2 className="h-3.5 w-3.5" />,
+                          variant: 'danger',
+                          hidden: !canDelete,
+                          onClick: () => setDeleteTarget(inv),
+                        },
+                      ]}
+                    />
+                  </td>
                 </tr>
               ))
             )}
@@ -207,12 +279,19 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
         </table>
       </div>
 
-      {/* Create Sales Invoice Modal */}
+      {/* Create / Edit Sales Invoice Modal */}
       <ModalDialog
         open={openModal}
-        onClose={() => setOpenModal(false)}
-        title="إنشاء فاتورة بيع جديدة"
-        subtitle="النتيجة تُضاف تلقائياً إلى صندوق الكاش ويُخصم الوزن من صندوق الذهب."
+        onClose={() => {
+          setOpenModal(false);
+          setEditTarget(null);
+        }}
+        title={editTarget ? 'تعديل فاتورة البيع' : 'إنشاء فاتورة بيع جديدة'}
+        subtitle={
+          editTarget
+            ? 'سيتم تحديث الصناديق والحسابات الآجلة تلقائياً بالفرق.'
+            : 'النتيجة تُضاف تلقائياً إلى صندوق الكاش ويُخصم الوزن من صندوق الذهب.'
+        }
       >
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -220,9 +299,9 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
               <label className="mb-1 block text-xs font-semibold text-[#334155]">
                 التاريخ والوقت (تلقائي)
               </label>
-              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3 py-2 text-xs font-medium text-[#475569]">
+              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3 py-2">
                 <Clock className="h-4 w-4 shrink-0 text-[#9A6F08]" />
-                <span>{formatDateTime(autoNowPreview)}</span>
+                <span className="date-text">{formatDateTime(autoNowPreview)}</span>
               </div>
             </div>
             <div>
@@ -392,7 +471,11 @@ export function SalesView({ user, invoices, onRefresh }: SalesViewProps) {
               disabled={saving}
               className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-60"
             >
-              {saving ? 'جاري الحفظ...' : 'حفظ فاتورة البيع'}
+              {saving
+                ? 'جاري الحفظ...'
+                : editTarget
+                ? 'حفظ التعديل'
+                : 'حفظ فاتورة البيع'}
             </button>
           </div>
         </form>

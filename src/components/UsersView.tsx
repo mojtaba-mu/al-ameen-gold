@@ -19,6 +19,7 @@ const PERMISSION_LABELS: { key: keyof UserPermissions; label: string }[] = [
   { key: 'expenses', label: 'المصاريف' },
   { key: 'debts', label: 'الدائنين و المديونين' },
   { key: 'vaults', label: 'الصناديق (كاش ووزن)' },
+  { key: 'reports', label: 'التقارير' },
   { key: 'delete_invoices', label: 'حذف الفواتير' },
   { key: 'manage_users', label: 'إدارة الموظفين' },
 ];
@@ -30,6 +31,7 @@ const DEFAULT_EMP_PERMS: UserPermissions = {
   expenses: true,
   debts: true,
   vaults: true,
+  reports: true,
   delete_invoices: false,
   manage_users: false,
 };
@@ -88,8 +90,8 @@ export function UsersView({ shopId, users, onRefresh }: UsersViewProps) {
   ) => {
     if (emp.role === 'shop_admin') return;
     const currentVal =
-      key === 'debts'
-        ? emp.permissions.debts !== false
+      key === 'debts' || key === 'reports'
+        ? emp.permissions[key] !== false
         : Boolean(emp.permissions[key]);
     const next = { ...emp.permissions, [key]: !currentVal };
     await updateEmployeePermissions(emp.id, next, emp.is_active);
@@ -167,8 +169,8 @@ export function UsersView({ shopId, users, onRefresh }: UsersViewProps) {
                   {PERMISSION_LABELS.map((item) => {
                     const enabled =
                       isAdmin ||
-                      (item.key === 'debts'
-                        ? emp.permissions.debts !== false
+                      (item.key === 'debts' || item.key === 'reports'
+                        ? emp.permissions[item.key] !== false
                         : Boolean(emp.permissions[item.key]));
                     return (
                       <button

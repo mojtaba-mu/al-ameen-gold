@@ -124,6 +124,16 @@ dialog::backdrop {
   }
 }
 
+/* Crisp, readable date & time styling across the entire platform */
+.date-text {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
 /* Smooth subtle scrollbars */
 ::-webkit-scrollbar {
   width: 8px;

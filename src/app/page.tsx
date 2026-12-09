@@ -17,8 +17,10 @@ import { DashboardHome } from '@/components/DashboardHome';
 import { DebtsView } from '@/components/DebtsView';
 import { ExpensesView } from '@/components/ExpensesView';
 import { MerchandiseView } from '@/components/MerchandiseView';
+import { ReportsView } from '@/components/ReportsView';
 import { SalesView } from '@/components/SalesView';
 import { ScrapView } from '@/components/ScrapView';
+import { SubscriptionsView } from '@/components/SubscriptionsView';
 import { SuperAdminView } from '@/components/SuperAdminView';
 import { UsersView } from '@/components/UsersView';
 import { VaultsView } from '@/components/VaultsView';
@@ -30,6 +32,7 @@ export default function HomePage() {
   const [shopBundle, setShopBundle] = useState<ShopBundle | null>(null);
   const [superBundle, setSuperBundle] = useState<SuperAdminBundle | null>(null);
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
+  const [autoOpenNewSale, setAutoOpenNewSale] = useState(false);
 
   const loadDataForUser = useCallback(async (profile: UserProfile) => {
     if (profile.role === 'super_admin') {
@@ -145,6 +148,10 @@ export default function HomePage() {
                   user={user}
                   bundle={shopBundle}
                   onNavigate={setActiveSection}
+                  onNewSale={() => {
+                    setAutoOpenNewSale(true);
+                    setActiveSection('sales');
+                  }}
                 />
               )}
               {activeSection === 'sales' && (
@@ -152,6 +159,8 @@ export default function HomePage() {
                   user={user}
                   invoices={shopBundle.salesInvoices}
                   onRefresh={handleRefresh}
+                  autoOpenNew={autoOpenNewSale}
+                  onConsumedAutoOpen={() => setAutoOpenNewSale(false)}
                 />
               )}
               {activeSection === 'scrap' && (
@@ -191,6 +200,15 @@ export default function HomePage() {
                   shop={shopBundle.shop}
                   transactions={shopBundle.vaultTransactions}
                   onRefresh={handleRefresh}
+                />
+              )}
+              {activeSection === 'reports' && (
+                <ReportsView bundle={shopBundle} />
+              )}
+              {activeSection === 'subscriptions' && (
+                <SubscriptionsView
+                  shop={shopBundle.shop}
+                  plans={shopBundle.subscriptionPlans}
                 />
               )}
               {activeSection === 'users' && user.shop_id && (
