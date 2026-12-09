@@ -9,6 +9,7 @@ import {
   updateExpense,
 } from '@/lib/data-service';
 import {
+  formatDateOnly,
   formatDateTime,
   formatIQD,
   formatNumber,
@@ -37,6 +38,7 @@ export function ExpensesView({
 }: ExpensesViewProps) {
   const [openModal, setOpenModal] = useState(false);
   const [editTarget, setEditTarget] = useState<Expense | null>(null);
+  const [detailTarget, setDetailTarget] = useState<Expense | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
   const [search, setSearch] = useState('');
   const [fromDate, setFromDate] = useState(() => getMonthStartDateLocal());
@@ -219,11 +221,46 @@ export function ExpensesView({
         />
       </div>
 
+      {/* Mobile Compact Single-Row List */}
+      <div className="overflow-hidden rounded-2xl border border-[#E8E2D5] bg-white sm:hidden">
+        {filtered.length === 0 ? (
+          <div className="py-10 text-center text-sm text-[#64748B]">
+            <WalletCards className="mx-auto mb-2 h-8 w-8 opacity-30" />
+            لا توجد مصاريف خلال الفترة المحددة.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#F1ECE2]">
+            {filtered.map((exp) => (
+              <button
+                key={exp.id}
+                type="button"
+                onClick={() => setDetailTarget(exp)}
+                className="flex w-full items-center justify-between gap-1.5 px-2.5 py-3 text-right text-[11px] transition hover:bg-[#FAF7F0]"
+              >
+                <span className="shrink-0 font-medium text-[#334155] tabular-nums">
+                  {formatDateOnly(exp.expense_date)}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-bold text-[#1E242B]">
+                  {exp.notes || exp.created_by_name || '—'}
+                </span>
+                <span className="shrink-0 rounded-full bg-[#FBF7EB] px-1.5 py-0.5 text-[10px] font-semibold text-[#9A6F08]">
+                  {exp.category_name}
+                </span>
+                <span className="shrink-0 whitespace-nowrap font-bold text-red-700">
+                  {formatIQD(exp.amount)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop & Tablet Table */}
       <div
         tabIndex={0}
         role="region"
         aria-label="جدول المصاريف"
-        className="table-wrapper"
+        className="table-wrapper hidden sm:block"
       >
         <table className="responsive-table">
           <thead>
@@ -431,6 +468,74 @@ export function ExpensesView({
             </button>
           </div>
         </form>
+      </ModalDialog>
+
+      {/* Mobile Expense Details Modal */}
+      <ModalDialog
+        open={Boolean(detailTarget)}
+        onClose={() => setDetailTarget(null)}
+        title="تفاصيل المصروف"
+        subtitle={detailTarget ? formatDateTime(detailTarget.expense_date) : ''}
+      >
+        {detailTarget && (
+          <div className="space-y-4 text-sm">
+            <div className="divide-y divide-[#F1ECE2] rounded-xl border border-[#E8E2D5] bg-[#FCFBF8] px-3.5">
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">نوع المصروف</span>
+                <span className="rounded-full bg-[#FBF7EB] px-2.5 py-0.5 text-xs font-bold text-[#9A6F08]">
+                  {detailTarget.category_name}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">الملاحظة</span>
+                <span className="font-semibold text-[#1E242B]">{detailTarget.notes || '—'}</span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">المبلغ</span>
+                <span className="text-base font-bold text-red-700">
+                  -{formatIQD(detailTarget.amount)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">التاريخ والوقت</span>
+                <span className="date-text">{formatDateTime(detailTarget.expense_date)}</span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">بواسطة</span>
+                <span className="text-xs text-[#334155]">{detailTarget.created_by_name || '—'}</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const exp = detailTarget;
+                  setDetailTarget(null);
+                  openEdit(exp);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#B8860B] bg-[#FBF7EB] px-4 py-2 text-xs font-bold text-[#7C5807] hover:bg-[#9A6F08] hover:text-white"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                تعديل
+              </button>
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const exp = detailTarget;
+                    setDetailTarget(null);
+                    setDeleteTarget(exp);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  حذف
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </ModalDialog>
 
       {/* Delete Confirmation */}

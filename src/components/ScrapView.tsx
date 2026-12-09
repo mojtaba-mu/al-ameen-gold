@@ -8,6 +8,7 @@ import {
   updateScrapInvoice,
 } from '@/lib/data-service';
 import {
+  formatDateOnly,
   formatDateTime,
   formatGrams,
   formatIQD,
@@ -28,6 +29,7 @@ interface ScrapViewProps {
 export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
   const [openModal, setOpenModal] = useState(false);
   const [editTarget, setEditTarget] = useState<ScrapInvoice | null>(null);
+  const [detailTarget, setDetailTarget] = useState<ScrapInvoice | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ScrapInvoice | null>(null);
   const [search, setSearch] = useState('');
   const [fromDate, setFromDate] = useState('');
@@ -160,11 +162,62 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
         />
       </div>
 
+      {/* Mobile Compact Single-Row List */}
+      <div className="overflow-hidden rounded-2xl border border-[#E8E2D5] bg-white sm:hidden">
+        {filtered.length === 0 ? (
+          <div className="py-10 text-center text-sm text-[#64748B]">
+            <Scale className="mx-auto mb-2 h-8 w-8 opacity-30" />
+            لا توجد فواتير كسر مطابقة للبحث أو التاريخ المحدد.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#F1ECE2]">
+            {filtered.map((inv) => {
+              const isSell = inv.operation_type === 'sell';
+              return (
+                <button
+                  key={inv.id}
+                  type="button"
+                  onClick={() => setDetailTarget(inv)}
+                  className="flex w-full items-center justify-between gap-1.5 px-2.5 py-3 text-right text-[11px] transition hover:bg-[#FAF7F0]"
+                >
+                  <span
+                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                      isSell
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-sky-50 text-sky-700'
+                    }`}
+                  >
+                    {isSell ? 'بيع' : 'شراء'}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate font-bold text-[#1E242B]">
+                    {inv.party_name}
+                  </span>
+                  <span className="shrink-0 font-medium text-[#334155] tabular-nums">
+                    {formatDateOnly(inv.invoice_date)}
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap font-semibold text-[#9A6F08]">
+                    {formatGrams(inv.weight)}
+                  </span>
+                  <span
+                    className={`shrink-0 whitespace-nowrap font-bold ${
+                      isSell ? 'text-emerald-700' : 'text-red-700'
+                    }`}
+                  >
+                    {formatIQD(inv.total_amount)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop & Tablet Table */}
       <div
         tabIndex={0}
         role="region"
         aria-label="جدول فواتير الكسر"
-        className="table-wrapper"
+        className="table-wrapper hidden sm:block"
       >
         <table className="responsive-table">
           <thead>
@@ -437,6 +490,92 @@ export function ScrapView({ user, invoices, onRefresh }: ScrapViewProps) {
             </button>
           </div>
         </form>
+      </ModalDialog>
+
+      {/* Mobile Scrap Invoice Details Modal */}
+      <ModalDialog
+        open={Boolean(detailTarget)}
+        onClose={() => setDetailTarget(null)}
+        title="تفاصيل فاتورة الكسر"
+        subtitle={detailTarget ? formatDateTime(detailTarget.invoice_date) : ''}
+      >
+        {detailTarget && (
+          <div className="space-y-4 text-sm">
+            <div className="divide-y divide-[#F1ECE2] rounded-xl border border-[#E8E2D5] bg-[#FCFBF8] px-3.5">
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">نوع العملية</span>
+                <span className="font-bold text-[#1E242B]">
+                  {detailTarget.operation_type === 'sell' ? 'بيع كسر' : 'شراء كسر'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">الاسم</span>
+                <span className="font-bold text-[#1E242B]">{detailTarget.party_name}</span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">طريقة الدفع</span>
+                <span className="font-semibold text-[#1E242B]">
+                  {detailTarget.payment_method === 'credit' ? 'آجل' : 'نقدي'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">الوزن</span>
+                <span className="font-bold text-[#9A6F08]">{formatGrams(detailTarget.weight)}</span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">سعر الغرام</span>
+                <span className="font-medium text-[#1E242B]">{formatIQD(detailTarget.gram_price)}</span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">المبلغ الإجمالي</span>
+                <span
+                  className={`text-base font-bold ${
+                    detailTarget.operation_type === 'sell' ? 'text-emerald-700' : 'text-red-700'
+                  }`}
+                >
+                  {formatIQD(detailTarget.total_amount)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">التاريخ والوقت</span>
+                <span className="date-text">{formatDateTime(detailTarget.invoice_date)}</span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">ملاحظات</span>
+                <span className="text-xs text-[#334155]">{detailTarget.notes || '—'}</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const inv = detailTarget;
+                  setDetailTarget(null);
+                  openEdit(inv);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#B8860B] bg-[#FBF7EB] px-4 py-2 text-xs font-bold text-[#7C5807] hover:bg-[#9A6F08] hover:text-white"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                تعديل
+              </button>
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const inv = detailTarget;
+                    setDetailTarget(null);
+                    setDeleteTarget(inv);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  حذف
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </ModalDialog>
 
       {/* Delete Confirmation */}

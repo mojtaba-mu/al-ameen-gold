@@ -177,6 +177,7 @@ create table if not exists public.debt_records (
   debt_date timestamptz not null default now(),
   affects_vault boolean not null default true,
   source_invoice_id uuid,
+  is_settled boolean not null default false,
   created_by uuid references public.profiles(id) on delete set null,
   created_by_name text default '',
   created_at timestamptz not null default now()
@@ -191,6 +192,7 @@ create table if not exists public.debt_payments (
   amount numeric(18, 3) not null,
   notes text default '',
   payment_date timestamptz not null default now(),
+  debt_record_id uuid,
   created_by uuid references public.profiles(id) on delete set null,
   created_by_name text default '',
   created_at timestamptz not null default now()

@@ -184,6 +184,7 @@ export interface DebtRecord {
   debt_date: string;
   affects_vault?: boolean; // false when created automatically from a credit invoice
   source_invoice_id?: string | null;
+  is_settled?: boolean;
   created_by: string | null;
   created_by_name: string;
   created_at: string;
@@ -197,6 +198,7 @@ export interface DebtPayment {
   amount: number; // وزن بالغرام إذا ذهب، أو مبلغ بالدينار العراقي إذا كاش
   notes: string;
   payment_date: string;
+  debt_record_id?: string | null;
   created_by: string | null;
   created_by_name: string;
   created_at: string;

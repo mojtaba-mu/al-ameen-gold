@@ -8,6 +8,7 @@ import {
   updateMerchandiseInvoice,
 } from '@/lib/data-service';
 import {
+  formatDateOnly,
   formatDateTime,
   formatGrams,
   formatIQD,
@@ -35,6 +36,7 @@ export function MerchandiseView({
 }: MerchandiseViewProps) {
   const [openModal, setOpenModal] = useState(false);
   const [editTarget, setEditTarget] = useState<MerchandiseInvoice | null>(null);
+  const [detailTarget, setDetailTarget] = useState<MerchandiseInvoice | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MerchandiseInvoice | null>(null);
   const [search, setSearch] = useState('');
   const [fromDate, setFromDate] = useState(() => getMonthStartDateLocal());
@@ -207,11 +209,43 @@ export function MerchandiseView({
         />
       </div>
 
+      {/* Mobile Compact Single-Row List */}
+      <div className="overflow-hidden rounded-2xl border border-[#E8E2D5] bg-white sm:hidden">
+        {filtered.length === 0 ? (
+          <div className="py-10 text-center text-sm text-[#64748B]">
+            <Package className="mx-auto mb-2 h-8 w-8 opacity-30" />
+            لا توجد فواتير بضاعة خلال الفترة المحددة.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#F1ECE2]">
+            {filtered.map((inv) => (
+              <button
+                key={inv.id}
+                type="button"
+                onClick={() => setDetailTarget(inv)}
+                className="flex w-full items-center justify-between gap-2 px-3 py-3 text-right transition hover:bg-[#FAF7F0]"
+              >
+                <span className="shrink-0 text-xs font-medium text-[#334155] tabular-nums">
+                  {formatDateOnly(inv.invoice_date)}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-xs font-bold text-[#1E242B]">
+                  {inv.supplier_name}
+                </span>
+                <span className="shrink-0 whitespace-nowrap text-xs font-bold text-red-700">
+                  {formatIQD(inv.total_amount)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop & Tablet Table */}
       <div
         tabIndex={0}
         role="region"
         aria-label="جدول فواتير البضاعة"
-        className="table-wrapper"
+        className="table-wrapper hidden sm:block"
       >
         <table className="responsive-table">
           <thead>
@@ -440,6 +474,82 @@ export function MerchandiseView({
             </button>
           </div>
         </form>
+      </ModalDialog>
+
+      {/* Mobile Merchandise Details Modal */}
+      <ModalDialog
+        open={Boolean(detailTarget)}
+        onClose={() => setDetailTarget(null)}
+        title="تفاصيل فاتورة البضاعة"
+        subtitle={detailTarget ? formatDateTime(detailTarget.invoice_date) : ''}
+      >
+        {detailTarget && (
+          <div className="space-y-4 text-sm">
+            <div className="divide-y divide-[#F1ECE2] rounded-xl border border-[#E8E2D5] bg-[#FCFBF8] px-3.5">
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">الاسم / المورد</span>
+                <span className="font-bold text-[#1E242B]">{detailTarget.supplier_name}</span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">طريقة الدفع</span>
+                <span className="font-semibold text-[#1E242B]">
+                  {detailTarget.payment_method === 'credit' ? 'آجل' : 'نقدي'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">الوزن</span>
+                <span className="font-semibold text-[#9A6F08]">{formatGrams(detailTarget.weight)}</span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">سعر الأجور</span>
+                <span className="font-medium text-[#1E242B]">{formatIQD(detailTarget.labor_price)}</span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">المبلغ الإجمالي</span>
+                <span className="text-base font-bold text-red-700">
+                  {formatIQD(detailTarget.total_amount)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">التاريخ والوقت</span>
+                <span className="date-text">{formatDateTime(detailTarget.invoice_date)}</span>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <span className="text-xs text-[#64748B]">ملاحظات</span>
+                <span className="text-xs text-[#334155]">{detailTarget.notes || '—'}</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const inv = detailTarget;
+                  setDetailTarget(null);
+                  openEdit(inv);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#B8860B] bg-[#FBF7EB] px-4 py-2 text-xs font-bold text-[#7C5807] hover:bg-[#9A6F08] hover:text-white"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                تعديل
+              </button>
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const inv = detailTarget;
+                    setDetailTarget(null);
+                    setDeleteTarget(inv);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  حذف
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </ModalDialog>
 
       {/* Delete Confirmation */}

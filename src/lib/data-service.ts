@@ -2136,6 +2136,7 @@ export async function createDebtPayment(
     amount: number;
     notes: string;
     paymentDate: string;
+    debtRecordId?: string | null;
   }
 ): Promise<void> {
   if (!user.shop_id) return;
@@ -2148,21 +2149,33 @@ export async function createDebtPayment(
   let savedId = id;
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
-    const { data } = await sb
+    const baseInsert = {
+      shop_id: user.shop_id,
+      party_id: payload.party.id,
+      payment_type: payload.paymentType,
+      amount: cleanAmount,
+      notes: payload.notes.trim(),
+      payment_date: payload.paymentDate,
+      created_by: user.id,
+      created_by_name: user.full_name,
+    };
+    const firstRes = await sb
       .from('debt_payments')
-      .insert({
-        shop_id: user.shop_id,
-        party_id: payload.party.id,
-        payment_type: payload.paymentType,
-        amount: cleanAmount,
-        notes: payload.notes.trim(),
-        payment_date: payload.paymentDate,
-        created_by: user.id,
-        created_by_name: user.full_name,
-      })
+      .insert({ ...baseInsert, debt_record_id: payload.debtRecordId || null })
       .select()
       .single();
+    let data = firstRes.data;
+    if (firstRes.error) {
+      ({ data } = await sb.from('debt_payments').insert(baseInsert).select().single());
+    }
     savedId = data?.id || id;
+
+    if (payload.debtRecordId) {
+      await sb
+        .from('debt_records')
+        .update({ is_settled: true })
+        .eq('id', payload.debtRecordId);
+    }
   } else {
     const db = readLocalDB();
     db.debt_payments.unshift({
@@ -2173,10 +2186,15 @@ export async function createDebtPayment(
       amount: cleanAmount,
       notes: payload.notes.trim(),
       payment_date: payload.paymentDate,
+      debt_record_id: payload.debtRecordId || null,
       created_by: user.id,
       created_by_name: user.full_name,
       created_at: now,
     });
+    if (payload.debtRecordId) {
+      const rec = db.debt_records.find((r) => r.id === payload.debtRecordId);
+      if (rec) rec.is_settled = true;
+    }
     writeLocalDB(db);
   }
 
@@ -2212,9 +2230,19 @@ export async function deleteDebtPayment(
   if (isSupabaseConfigured()) {
     const sb = getSupabaseClient()!;
     await sb.from('debt_payments').delete().eq('id', payment.id);
+    if (payment.debt_record_id) {
+      await sb
+        .from('debt_records')
+        .update({ is_settled: false })
+        .eq('id', payment.debt_record_id);
+    }
   } else {
     const db = readLocalDB();
     db.debt_payments = db.debt_payments.filter((p) => p.id !== payment.id);
+    if (payment.debt_record_id) {
+      const rec = db.debt_records.find((r) => r.id === payment.debt_record_id);
+      if (rec) rec.is_settled = false;
+    }
     writeLocalDB(db);
   }
 

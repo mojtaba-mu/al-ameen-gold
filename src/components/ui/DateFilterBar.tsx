@@ -37,16 +37,16 @@ export function DateFilterBar({
   const isAll = !fromDate && !toDate;
 
   const btnCls = (active: boolean) =>
-    `rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
+    `shrink-0 rounded-lg border px-2 py-1 text-[11px] font-semibold transition whitespace-nowrap sm:px-2.5 sm:py-1.5 sm:text-xs ${
       active
         ? 'border-[#9A6F08] bg-[#9A6F08] text-white shadow-xs'
         : 'border-[#DDD5C7] bg-white text-[#475569] hover:border-[#B8860B] hover:bg-[#FAF7F0]'
     }`;
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="no-scrollbar flex w-full max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:w-auto sm:flex-wrap sm:gap-2 sm:overflow-visible sm:pb-0">
       {/* Quick Preset Buttons */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex shrink-0 flex-nowrap items-center gap-1 sm:flex-wrap sm:gap-1.5">
         <button
           type="button"
           onClick={() => onChange(today, today)}
@@ -96,25 +96,25 @@ export function DateFilterBar({
       </div>
 
       {/* Custom Date Range Pickers */}
-      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#DDD5C7] bg-white px-2.5 py-1">
+      <div className="flex shrink-0 flex-nowrap items-center gap-1 rounded-xl border border-[#DDD5C7] bg-white px-2 py-0.5 sm:gap-1.5 sm:px-2.5 sm:py-1">
         <Calendar className="h-3.5 w-3.5 shrink-0 text-[#9A6F08]" />
-        <label className="flex items-center gap-1 text-xs font-medium text-[#64748B]">
+        <label className="flex items-center gap-1 text-[11px] font-medium text-[#64748B] sm:text-xs">
           <span>من</span>
           <input
             type="date"
             value={fromDate}
             onChange={(e) => onChange(e.target.value, toDate)}
-            className="date-text cursor-pointer rounded bg-transparent px-1 py-0.5 outline-none"
+            className="w-[106px] cursor-pointer rounded bg-transparent px-0.5 py-0.5 text-xs font-medium text-[#334155] tabular-nums outline-none sm:w-auto sm:px-1 sm:text-sm"
           />
         </label>
         <span className="text-xs text-[#CBD5E1]">|</span>
-        <label className="flex items-center gap-1 text-xs font-medium text-[#64748B]">
+        <label className="flex items-center gap-1 text-[11px] font-medium text-[#64748B] sm:text-xs">
           <span>إلى</span>
           <input
             type="date"
             value={toDate}
             onChange={(e) => onChange(fromDate, e.target.value)}
-            className="date-text cursor-pointer rounded bg-transparent px-1 py-0.5 outline-none"
+            className="w-[106px] cursor-pointer rounded bg-transparent px-0.5 py-0.5 text-xs font-medium text-[#334155] tabular-nums outline-none sm:w-auto sm:px-1 sm:text-sm"
           />
         </label>
         {(fromDate || toDate) && showAllButton && (

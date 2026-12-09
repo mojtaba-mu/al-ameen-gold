@@ -27,13 +27,12 @@ import {
   updateDebtRecord,
 } from '@/lib/data-service';
 import {
-  combineDateWithCurrentTime,
+  formatDateOnly,
   formatDateTime,
   formatGrams,
   formatIQD,
   formatNumber,
-  formatTimeOnly,
-  getTodayDateLocal,
+  isWithinDateRange,
 } from '@/lib/format';
 import {
   DebtAssetType,
@@ -44,6 +43,7 @@ import {
   UserProfile,
 } from '@/types';
 import { ActionMenu } from './ui/ActionMenu';
+import { DateFilterBar } from './ui/DateFilterBar';
 import { ModalDialog } from './ui/ModalDialog';
 import { NumericInput } from './ui/NumericInput';
 
@@ -78,13 +78,21 @@ export function DebtsView({
   const [partyNotes, setPartyNotes] = useState('');
   const [partyError, setPartyError] = useState('');
 
-  // Add Debt Modal
+  // Detail View Filters (Date + Asset Type)
+  const [detailAssetFilter, setDetailAssetFilter] = useState<'all' | 'cash' | 'gold'>('all');
+  const [detailFromDate, setDetailFromDate] = useState('');
+  const [detailToDate, setDetailToDate] = useState('');
+
+  // Mobile Detail Modals for Debt Record & Payment
+  const [detailRecordTarget, setDetailRecordTarget] = useState<DebtRecord | null>(null);
+  const [detailPaymentTarget, setDetailPaymentTarget] = useState<DebtPayment | null>(null);
+
+  // Add Debt Modal (auto non-editable date & time)
   const [openAddDebt, setOpenAddDebt] = useState(false);
   const [debtType, setDebtType] = useState<DebtAssetType>('gold');
   const [debtAmount, setDebtAmount] = useState('');
-  const [debtDate, setDebtDate] = useState(getTodayDateLocal());
   const [debtNotes, setDebtNotes] = useState('');
-  const [autoTimePreview, setAutoTimePreview] = useState(formatTimeOnly());
+  const [debtNowPreview, setDebtNowPreview] = useState(() => new Date().toISOString());
 
   // Edit Debt Record Modal
   const [editRecordTarget, setEditRecordTarget] = useState<DebtRecord | null>(null);
@@ -94,6 +102,7 @@ export function DebtsView({
 
   // Create / Edit Payment Modal (تسديد دفعة / استلام دفعة)
   const [paymentParty, setPaymentParty] = useState<DebtParty | null>(null);
+  const [paymentDebtRecordId, setPaymentDebtRecordId] = useState<string | null>(null);
   const [editPaymentTarget, setEditPaymentTarget] = useState<DebtPayment | null>(null);
   const [paymentType, setPaymentType] = useState<DebtAssetType>('cash');
   const [paymentAmount, setPaymentAmount] = useState('');
@@ -190,18 +199,34 @@ export function DebtsView({
     if (!selectedParty) return [];
     return records
       .filter((r) => r.party_id === selectedParty.id)
+      .filter((r) =>
+        detailAssetFilter === 'all' ? true : r.debt_type === detailAssetFilter
+      )
+      .filter((r) => isWithinDateRange(r.debt_date, detailFromDate, detailToDate))
       .sort((a, b) => new Date(b.debt_date).getTime() - new Date(a.debt_date).getTime());
-  }, [records, selectedParty]);
+  }, [records, selectedParty, detailAssetFilter, detailFromDate, detailToDate]);
 
   const selectedPartyPayments = useMemo(() => {
     if (!selectedParty) return [];
     return payments
       .filter((p) => p.party_id === selectedParty.id)
+      .filter((p) =>
+        detailAssetFilter === 'all' ? true : p.payment_type === detailAssetFilter
+      )
+      .filter((p) => isWithinDateRange(p.payment_date, detailFromDate, detailToDate))
       .sort(
         (a, b) =>
           new Date(b.payment_date).getTime() - new Date(a.payment_date).getTime()
       );
-  }, [payments, selectedParty]);
+  }, [payments, selectedParty, detailAssetFilter, detailFromDate, detailToDate]);
+
+  const settledRecordIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of payments) {
+      if (p.debt_record_id) set.add(p.debt_record_id);
+    }
+    return set;
+  }, [payments]);
 
   const filteredParties = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -252,9 +277,8 @@ export function DebtsView({
   const openNewDebtModal = () => {
     setDebtType('gold');
     setDebtAmount('');
-    setDebtDate(getTodayDateLocal());
     setDebtNotes('');
-    setAutoTimePreview(formatTimeOnly(new Date()));
+    setDebtNowPreview(new Date().toISOString());
     setOpenAddDebt(true);
   };
 
@@ -268,9 +292,11 @@ export function DebtsView({
   const openPaymentModal = (
     party: DebtParty,
     preferredType: DebtAssetType = 'cash',
-    prefillAmount = ''
+    prefillAmount = '',
+    debtRecordId: string | null = null
   ) => {
     setEditPaymentTarget(null);
+    setPaymentDebtRecordId(debtRecordId);
     setPaymentParty(party);
     setPaymentType(preferredType);
     setPaymentAmount(prefillAmount);
@@ -280,6 +306,7 @@ export function DebtsView({
 
   const openEditPaymentModal = (party: DebtParty, payment: DebtPayment) => {
     setEditPaymentTarget(payment);
+    setPaymentDebtRecordId(null);
     setPaymentParty(party);
     setPaymentType(payment.payment_type);
     setPaymentAmount(String(payment.amount));
@@ -329,7 +356,7 @@ export function DebtsView({
       debtType,
       amount: num,
       notes: debtNotes,
-      debtDate: combineDateWithCurrentTime(debtDate),
+      debtDate: new Date().toISOString(),
     });
     setSaving(false);
     setOpenAddDebt(false);
@@ -371,10 +398,12 @@ export function DebtsView({
         amount: num,
         notes: paymentNotes,
         paymentDate: new Date().toISOString(),
+        debtRecordId: paymentDebtRecordId,
       });
     }
     setSaving(false);
     setPaymentParty(null);
+    setPaymentDebtRecordId(null);
     setEditPaymentTarget(null);
     await onRefresh();
   };
@@ -676,7 +705,12 @@ export function DebtsView({
         <div>
           <button
             type="button"
-            onClick={() => setSelectedPartyId(null)}
+            onClick={() => {
+              setSelectedPartyId(null);
+              setDetailAssetFilter('all');
+              setDetailFromDate('');
+              setDetailToDate('');
+            }}
             className="inline-flex items-center gap-2 rounded-xl border-2 border-[#D4AF37] bg-[#FBF7EB] px-4 py-2 text-sm font-bold text-[#7C5807] shadow-xs transition hover:bg-[#9A6F08] hover:text-white"
           >
             <ArrowRight className="h-4 w-4" />
@@ -786,17 +820,126 @@ export function DebtsView({
           </div>
         </div>
 
+        {/* Filter Bar for Debt & Payment Ledgers (Asset Type + Date Range) */}
+        <div className="space-y-2.5 rounded-2xl border border-[#E8E2D5] bg-white p-3.5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#475569]">
+              تصفية سجل الديون وسجل التسديد:
+            </span>
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'الكل' },
+                  { id: 'cash', label: 'كاش' },
+                  { id: 'gold', label: 'ذهب' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setDetailAssetFilter(opt.id)}
+                  className={`rounded-lg border px-3 py-1 text-xs font-semibold transition ${
+                    detailAssetFilter === opt.id
+                      ? 'border-[#9A6F08] bg-[#9A6F08] text-white shadow-xs'
+                      : 'border-[#DDD5C7] bg-[#FAF7F0] text-[#475569] hover:border-[#B8860B]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <DateFilterBar
+            fromDate={detailFromDate}
+            toDate={detailToDate}
+            onChange={(f, t) => {
+              setDetailFromDate(f);
+              setDetailToDate(t);
+            }}
+          />
+        </div>
+
         {/* Table 1: سجل الديون */}
         <div className="space-y-3">
           <h3 className="text-base font-bold text-[#1E242B]">
             سجل الديون ({formatNumber(selectedPartyRecords.length)})
           </h3>
 
+          {/* Mobile Compact Single-Row Debt List */}
+          <div className="overflow-hidden rounded-2xl border border-[#E8E2D5] bg-white sm:hidden">
+            {selectedPartyRecords.length === 0 ? (
+              <div className="py-10 text-center text-sm text-[#64748B]">
+                <Handshake className="mx-auto mb-2 h-8 w-8 opacity-30" />
+                لا توجد ديون مطابقة للتصفية.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#F1ECE2]">
+                {selectedPartyRecords.map((rec) => {
+                  const isGold = rec.debt_type === 'gold';
+                  const isSettled =
+                    Boolean(rec.is_settled) ||
+                    settledRecordIds.has(rec.id) ||
+                    (isGold ? totals.remGold <= 0 : totals.remCash <= 0);
+                  return (
+                    <div
+                      key={rec.id}
+                      onClick={() => setDetailRecordTarget(rec)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setDetailRecordTarget(rec);
+                        }
+                      }}
+                      className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2.5 transition hover:bg-[#FAF7F0]"
+                    >
+                      <span className="shrink-0 text-xs font-medium text-[#334155] tabular-nums">
+                        {formatDateOnly(rec.debt_date)}
+                      </span>
+                      <span
+                        className={`min-w-0 flex-1 truncate text-center text-xs font-bold ${
+                          isGold ? 'text-[#9A6F08]' : 'text-emerald-700'
+                        }`}
+                      >
+                        {isGold ? formatGrams(rec.amount) : formatIQD(rec.amount)}
+                      </span>
+                      {isSettled ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700">
+                          <CheckCircle2 className="h-3 w-3" />
+                          تم التسديد
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openPaymentModal(
+                              selectedParty,
+                              rec.debt_type,
+                              String(rec.amount),
+                              rec.id
+                            );
+                          }}
+                          className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                        >
+                          تسديد
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop & Tablet Debt Table */}
           <div
             tabIndex={0}
             role="region"
             aria-label="جدول الديون"
-            className="table-wrapper"
+            className="table-wrapper hidden sm:block"
           >
             <table className="responsive-table">
               <thead>
@@ -820,6 +963,10 @@ export function DebtsView({
                 ) : (
                   selectedPartyRecords.map((rec) => {
                     const isGold = rec.debt_type === 'gold';
+                    const isSettled =
+                      Boolean(rec.is_settled) ||
+                      settledRecordIds.has(rec.id) ||
+                      (isGold ? totals.remGold <= 0 : totals.remCash <= 0);
                     return (
                       <tr key={rec.id}>
                         <td data-label="التاريخ والوقت" className="date-text">
@@ -865,19 +1012,27 @@ export function DebtsView({
                         </td>
                         <td data-label="إجراءات">
                           <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openPaymentModal(
-                                  selectedParty,
-                                  rec.debt_type,
-                                  String(rec.amount)
-                                )
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
-                            >
-                              تسديد
-                            </button>
+                            {isSettled ? (
+                              <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700">
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                تم التسديد
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openPaymentModal(
+                                    selectedParty,
+                                    rec.debt_type,
+                                    String(rec.amount),
+                                    rec.id
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                              >
+                                تسديد
+                              </button>
+                            )}
 
                             <ActionMenu
                               ariaLabel="خيارات الحركة"
@@ -913,11 +1068,51 @@ export function DebtsView({
             سجل التسديد ({formatNumber(selectedPartyPayments.length)})
           </h3>
 
+          {/* Mobile Compact Single-Row Payment List */}
+          <div className="overflow-hidden rounded-2xl border border-[#E8E2D5] bg-white sm:hidden">
+            {selectedPartyPayments.length === 0 ? (
+              <div className="py-10 text-center text-sm text-[#64748B]">
+                <CheckCircle2 className="mx-auto mb-2 h-8 w-8 opacity-30" />
+                لا توجد دفعات تسديد مطابقة للتصفية.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#F1ECE2]">
+                {selectedPartyPayments.map((pay) => {
+                  const isGold = pay.payment_type === 'gold';
+                  return (
+                    <button
+                      key={pay.id}
+                      type="button"
+                      onClick={() => setDetailPaymentTarget(pay)}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-right transition hover:bg-[#FAF7F0]"
+                    >
+                      <span className="shrink-0 text-xs font-medium text-[#334155] tabular-nums">
+                        {formatDateOnly(pay.payment_date)}
+                      </span>
+                      <span
+                        className={`min-w-0 flex-1 truncate text-center text-xs font-bold ${
+                          isGold ? 'text-[#9A6F08]' : 'text-emerald-700'
+                        }`}
+                      >
+                        {isGold ? formatGrams(pay.amount) : formatIQD(pay.amount)}
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                        <CheckCircle2 className="h-3 w-3" />
+                        {isGold ? 'ذهب' : 'كاش'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Desktop & Tablet Payment Table */}
           <div
             tabIndex={0}
             role="region"
             aria-label="سجل التسديد"
-            className="table-wrapper"
+            className="table-wrapper hidden sm:block"
           >
             <table className="responsive-table">
               <thead>
@@ -1055,20 +1250,11 @@ export function DebtsView({
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
-                التاريخ *
+                التاريخ والوقت (تلقائي)
               </label>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                <input
-                  type="date"
-                  required
-                  value={debtDate}
-                  onChange={(e) => setDebtDate(e.target.value)}
-                  className="date-text sm:col-span-2 w-full rounded-xl border border-[#DDD5C7] bg-[#FCFBF8] px-3.5 py-2.5 outline-none focus:border-[#B8860B]"
-                />
-                <div className="flex items-center justify-center gap-1.5 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3 py-2 text-xs font-medium text-[#475569]">
-                  <Clock className="h-3.5 w-3.5 text-[#9A6F08]" />
-                  <span>الوقت تلقائي ({autoTimePreview})</span>
-                </div>
+              <div className="flex items-center gap-2 rounded-xl border border-[#E8E2D5] bg-[#FAF7F0] px-3.5 py-2.5">
+                <Clock className="h-4 w-4 shrink-0 text-[#9A6F08]" />
+                <span className="date-text">{formatDateTime(debtNowPreview)}</span>
               </div>
             </div>
 
@@ -1269,6 +1455,207 @@ export function DebtsView({
               </button>
             </div>
           </div>
+        </ModalDialog>
+
+        {/* Mobile Debt Record Details Modal */}
+        <ModalDialog
+          open={Boolean(detailRecordTarget)}
+          onClose={() => setDetailRecordTarget(null)}
+          title="تفاصيل حركة الدين"
+          subtitle={detailRecordTarget ? formatDateTime(detailRecordTarget.debt_date) : ''}
+        >
+          {detailRecordTarget && (() => {
+            const isGold = detailRecordTarget.debt_type === 'gold';
+            const isSettled =
+              Boolean(detailRecordTarget.is_settled) ||
+              settledRecordIds.has(detailRecordTarget.id) ||
+              (isGold ? totals.remGold <= 0 : totals.remCash <= 0);
+            return (
+              <div className="space-y-4 text-sm">
+                <div className="divide-y divide-[#F1ECE2] rounded-xl border border-[#E8E2D5] bg-[#FCFBF8] px-3.5">
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">نوع الدين</span>
+                    <span className="font-bold text-[#1E242B]">
+                      {isGold ? 'ذهب' : 'كاش'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">
+                      {isGold ? 'الوزن المدان' : 'المبلغ المدان'}
+                    </span>
+                    <span
+                      className={`text-base font-bold ${
+                        isGold ? 'text-[#9A6F08]' : 'text-emerald-700'
+                      }`}
+                    >
+                      {isGold
+                        ? formatGrams(detailRecordTarget.amount)
+                        : formatIQD(detailRecordTarget.amount)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">الحالة</span>
+                    <span
+                      className={`font-bold ${
+                        isSettled ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {isSettled ? 'تم التسديد' : 'غير مسدد'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">التاريخ والوقت</span>
+                    <span className="date-text">
+                      {formatDateTime(detailRecordTarget.debt_date)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">ملاحظات</span>
+                    <span className="text-xs text-[#334155]">
+                      {detailRecordTarget.notes || '—'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">بواسطة</span>
+                    <span className="text-xs text-[#334155]">
+                      {detailRecordTarget.created_by_name || '—'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  {!isSettled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rec = detailRecordTarget;
+                        setDetailRecordTarget(null);
+                        openPaymentModal(
+                          selectedParty,
+                          rec.debt_type,
+                          String(rec.amount),
+                          rec.id
+                        );
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      تسديد
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rec = detailRecordTarget;
+                      setDetailRecordTarget(null);
+                      openEditRecordModal(rec);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#B8860B] bg-[#FBF7EB] px-4 py-2 text-xs font-bold text-[#7C5807] hover:bg-[#9A6F08] hover:text-white"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    تعديل
+                  </button>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rec = detailRecordTarget;
+                        setDetailRecordTarget(null);
+                        setDeleteRecordTarget(rec);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      حذف
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        </ModalDialog>
+
+        {/* Mobile Payment Details Modal */}
+        <ModalDialog
+          open={Boolean(detailPaymentTarget)}
+          onClose={() => setDetailPaymentTarget(null)}
+          title="تفاصيل التسديدة"
+          subtitle={detailPaymentTarget ? formatDateTime(detailPaymentTarget.payment_date) : ''}
+        >
+          {detailPaymentTarget && (() => {
+            const isGold = detailPaymentTarget.payment_type === 'gold';
+            return (
+              <div className="space-y-4 text-sm">
+                <div className="divide-y divide-[#F1ECE2] rounded-xl border border-[#E8E2D5] bg-[#FCFBF8] px-3.5">
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">النوع</span>
+                    <span className="font-bold text-[#1E242B]">
+                      {isGold ? 'ذهب' : 'كاش'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">المبلغ أو الوزن</span>
+                    <span
+                      className={`text-base font-bold ${
+                        isGold ? 'text-[#9A6F08]' : 'text-emerald-700'
+                      }`}
+                    >
+                      {isGold
+                        ? formatGrams(detailPaymentTarget.amount)
+                        : formatIQD(detailPaymentTarget.amount)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">التاريخ والوقت</span>
+                    <span className="date-text">
+                      {formatDateTime(detailPaymentTarget.payment_date)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">ملاحظات</span>
+                    <span className="text-xs text-[#334155]">
+                      {detailPaymentTarget.notes || '—'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">بواسطة</span>
+                    <span className="text-xs text-[#334155]">
+                      {detailPaymentTarget.created_by_name || '—'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pay = detailPaymentTarget;
+                      setDetailPaymentTarget(null);
+                      openEditPaymentModal(selectedParty, pay);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#B8860B] bg-[#FBF7EB] px-4 py-2 text-xs font-bold text-[#7C5807] hover:bg-[#9A6F08] hover:text-white"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    تعديل
+                  </button>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pay = detailPaymentTarget;
+                        setDetailPaymentTarget(null);
+                        setDeletePaymentTarget(pay);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      حذف
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </ModalDialog>
 
         {partyModalElement}

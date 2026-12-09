@@ -134,6 +134,15 @@ dialog::backdrop {
   white-space: nowrap;
 }
 
+/* Hide scrollbar on single-row mobile filter strips */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Smooth subtle scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
