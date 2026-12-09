@@ -220,13 +220,95 @@ export function DebtsView({
       );
   }, [payments, selectedParty, detailAssetFilter, detailFromDate, detailToDate]);
 
-  const settledRecordIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of payments) {
-      if (p.debt_record_id) set.add(p.debt_record_id);
+  const recordAllocationMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { paid: number; remaining: number; isSettled: boolean; hasPayment: boolean }
+    >();
+
+    // Group records & payments by (party_id + asset_type)
+    const partyIds = new Set<string>();
+    for (const r of records) partyIds.add(r.party_id);
+
+    const roundByType = (val: number, type: DebtAssetType) =>
+      type === 'gold'
+        ? Math.round((val + Number.EPSILON) * 1000) / 1000
+        : Math.round((val + Number.EPSILON) * 100) / 100;
+
+    for (const partyId of partyIds) {
+      for (const assetType of ['cash', 'gold'] as DebtAssetType[]) {
+        // Sort oldest first (FIFO ascending)
+        const partyRecs = records
+          .filter((r) => r.party_id === partyId && r.debt_type === assetType)
+          .sort((a, b) => {
+            const diff =
+              new Date(a.debt_date).getTime() - new Date(b.debt_date).getTime();
+            if (diff !== 0) return diff;
+            return (
+              new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            );
+          });
+
+        const partyPays = payments
+          .filter((p) => p.party_id === partyId && p.payment_type === assetType)
+          .sort((a, b) => {
+            const diff =
+              new Date(a.payment_date).getTime() -
+              new Date(b.payment_date).getTime();
+            if (diff !== 0) return diff;
+            return (
+              new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            );
+          });
+
+        for (const r of partyRecs) {
+          map.set(r.id, {
+            paid: 0,
+            remaining: roundByType(r.amount, assetType),
+            isSettled: false,
+            hasPayment: false,
+          });
+        }
+
+        // Pass 1: apply targeted payments (linked to a specific debt_record_id)
+        let generalPool = 0;
+        for (const p of partyPays) {
+          if (p.debt_record_id && map.has(p.debt_record_id)) {
+            const alloc = map.get(p.debt_record_id)!;
+            const take = Math.min(alloc.remaining, p.amount);
+            alloc.paid = roundByType(alloc.paid + take, assetType);
+            alloc.remaining = roundByType(Math.max(0, alloc.remaining - take), assetType);
+            const leftover = roundByType(p.amount - take, assetType);
+            if (leftover > 0) {
+              generalPool = roundByType(generalPool + leftover, assetType);
+            }
+          } else {
+            generalPool = roundByType(generalPool + p.amount, assetType);
+          }
+        }
+
+        // Pass 2: FIFO oldest-first allocation for general payments
+        for (const r of partyRecs) {
+          if (generalPool <= 0) break;
+          const alloc = map.get(r.id)!;
+          if (alloc.remaining <= 0) continue;
+          const take = Math.min(alloc.remaining, generalPool);
+          alloc.paid = roundByType(alloc.paid + take, assetType);
+          alloc.remaining = roundByType(Math.max(0, alloc.remaining - take), assetType);
+          generalPool = roundByType(Math.max(0, generalPool - take), assetType);
+        }
+
+        // Finalize flags
+        for (const r of partyRecs) {
+          const alloc = map.get(r.id)!;
+          alloc.isSettled = alloc.remaining <= 0.0001;
+          alloc.hasPayment = alloc.paid > 0.0001;
+        }
+      }
     }
-    return set;
-  }, [payments]);
+
+    return map;
+  }, [records, payments]);
 
   const filteredParties = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -291,14 +373,18 @@ export function DebtsView({
 
   const openPaymentModal = (
     party: DebtParty,
-    preferredType: DebtAssetType = 'cash',
+    preferredType?: DebtAssetType,
     prefillAmount = '',
     debtRecordId: string | null = null
   ) => {
+    const t = partyTotalsMap.get(party.id);
+    const autoType: DebtAssetType =
+      preferredType ||
+      ((t?.remCash || 0) <= 0 && (t?.remGold || 0) > 0 ? 'gold' : 'cash');
     setEditPaymentTarget(null);
     setPaymentDebtRecordId(debtRecordId);
     setPaymentParty(party);
-    setPaymentType(preferredType);
+    setPaymentType(autoType);
     setPaymentAmount(prefillAmount);
     setPaymentNotes('');
     setPaymentNowPreview(new Date().toISOString());
@@ -379,11 +465,28 @@ export function DebtsView({
     await onRefresh();
   };
 
+  const maxPaymentAllowed = useMemo(() => {
+    if (!paymentParty) return 0;
+    const t = partyTotalsMap.get(paymentParty.id);
+    let baseRemaining =
+      paymentType === 'gold' ? Math.max(0, t?.remGold || 0) : Math.max(0, t?.remCash || 0);
+    // When editing an existing payment of the same type, add its old amount back to the ceiling
+    if (editPaymentTarget && editPaymentTarget.payment_type === paymentType) {
+      baseRemaining += editPaymentTarget.amount;
+    }
+    return paymentType === 'gold'
+      ? Math.round((baseRemaining + Number.EPSILON) * 1000) / 1000
+      : Math.round((baseRemaining + Number.EPSILON) * 100) / 100;
+  }, [paymentParty, paymentType, partyTotalsMap, editPaymentTarget]);
+
+  const paymentNumericVal = Number(paymentAmount) || 0;
+  const isPaymentOverLimit = paymentNumericVal > maxPaymentAllowed + 0.0001;
+
   const handleSavePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentParty) return;
     const num = Number(paymentAmount) || 0;
-    if (num <= 0) return;
+    if (num <= 0 || num > maxPaymentAllowed + 0.0001) return;
     setSaving(true);
     if (editPaymentTarget) {
       await updateDebtPayment(user, paymentParty, editPaymentTarget, {
@@ -531,8 +634,8 @@ export function DebtsView({
           </button>
           <button
             type="submit"
-            disabled={saving}
-            className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-60"
+            disabled={saving || maxPaymentAllowed <= 0 || isPaymentOverLimit || paymentNumericVal <= 0}
+            className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-50"
           >
             {saving
               ? 'جاري الحفظ...'
@@ -594,18 +697,44 @@ export function DebtsView({
 
         {/* Field 2: المبلغ أو الوزن */}
         <div>
-          <label className="mb-1.5 block text-xs font-semibold text-[#334155]">
-            {paymentType === 'gold'
-              ? 'الوزن بالغرام *'
-              : 'المبلغ (دينار عراقي) *'}
-          </label>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-[#334155]">
+              {paymentType === 'gold'
+                ? 'الوزن بالغرام *'
+                : 'المبلغ (دينار عراقي) *'}
+            </label>
+            <span className="text-[11px] font-semibold text-[#64748B]">
+              الحد الأقصى:{' '}
+              <strong className="text-[#1E242B]">
+                {paymentType === 'gold'
+                  ? formatGrams(maxPaymentAllowed)
+                  : formatIQD(maxPaymentAllowed)}
+              </strong>
+            </span>
+          </div>
           <NumericInput
             required
             value={paymentAmount}
             onChange={setPaymentAmount}
             placeholder={paymentType === 'gold' ? '0.00' : '0'}
-            className="w-full rounded-xl border border-[#DDD5C7] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#B8860B]"
+            className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm outline-none ${
+              isPaymentOverLimit
+                ? 'border-red-500 focus:border-red-600'
+                : 'border-[#DDD5C7] focus:border-[#B8860B]'
+            }`}
           />
+          {maxPaymentAllowed <= 0 ? (
+            <p className="mt-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800">
+              لا يوجد رصيد متبقي من نوع ({paymentType === 'gold' ? 'ذهب' : 'كاش'}) للتسديد.
+            </p>
+          ) : isPaymentOverLimit ? (
+            <p className="mt-1.5 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700">
+              لا يمكن {paymentParty?.party_type === 'creditor' ? 'تسديد' : 'استلام'} أكثر من المطلوب! الحد الأقصى المسموح:{' '}
+              {paymentType === 'gold'
+                ? formatGrams(maxPaymentAllowed)
+                : formatIQD(maxPaymentAllowed)}
+            </p>
+          ) : null}
         </div>
 
         {/* Field 3: ملاحظة اختيارية */}
@@ -668,8 +797,8 @@ export function DebtsView({
           </button>
           <button
             type="submit"
-            disabled={saving}
-            className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-60"
+            disabled={saving || maxPaymentAllowed <= 0 || isPaymentOverLimit || paymentNumericVal <= 0}
+            className="rounded-xl bg-[#9A6F08] px-5 py-2 text-sm font-semibold text-white hover:bg-[#7C5807] disabled:opacity-50"
           >
             {saving
               ? 'جاري الحفظ...'
@@ -763,7 +892,7 @@ export function DebtsView({
 
             <button
               type="button"
-              onClick={() => openPaymentModal(selectedParty, 'cash')}
+              onClick={() => openPaymentModal(selectedParty)}
               className="inline-flex items-center gap-2 rounded-xl border border-emerald-600 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-600 hover:text-white"
             >
               <CheckCircle2 className="h-4 w-4" />
@@ -877,10 +1006,13 @@ export function DebtsView({
               <div className="divide-y divide-[#F1ECE2]">
                 {selectedPartyRecords.map((rec) => {
                   const isGold = rec.debt_type === 'gold';
-                  const isSettled =
-                    Boolean(rec.is_settled) ||
-                    settledRecordIds.has(rec.id) ||
-                    (isGold ? totals.remGold <= 0 : totals.remCash <= 0);
+                  const alloc = recordAllocationMap.get(rec.id) || {
+                    paid: 0,
+                    remaining: rec.amount,
+                    isSettled: false,
+                    hasPayment: false,
+                  };
+                  const isSettled = alloc.isSettled;
                   return (
                     <div
                       key={rec.id}
@@ -903,7 +1035,9 @@ export function DebtsView({
                           isGold ? 'text-[#9A6F08]' : 'text-emerald-700'
                         }`}
                       >
-                        {isGold ? formatGrams(rec.amount) : formatIQD(rec.amount)}
+                        {isGold
+                          ? formatGrams(isSettled ? rec.amount : alloc.remaining)
+                          : formatIQD(isSettled ? rec.amount : alloc.remaining)}
                       </span>
                       {isSettled ? (
                         <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-700">
@@ -918,7 +1052,7 @@ export function DebtsView({
                             openPaymentModal(
                               selectedParty,
                               rec.debt_type,
-                              String(rec.amount),
+                              String(alloc.remaining),
                               rec.id
                             );
                           }}
@@ -963,10 +1097,14 @@ export function DebtsView({
                 ) : (
                   selectedPartyRecords.map((rec) => {
                     const isGold = rec.debt_type === 'gold';
-                    const isSettled =
-                      Boolean(rec.is_settled) ||
-                      settledRecordIds.has(rec.id) ||
-                      (isGold ? totals.remGold <= 0 : totals.remCash <= 0);
+                    const alloc = recordAllocationMap.get(rec.id) || {
+                      paid: 0,
+                      remaining: rec.amount,
+                      isSettled: false,
+                      hasPayment: false,
+                    };
+                    const isSettled = alloc.isSettled;
+                    const isLocked = alloc.hasPayment || alloc.isSettled;
                     return (
                       <tr key={rec.id}>
                         <td data-label="التاريخ والوقت" className="date-text">
@@ -994,9 +1132,23 @@ export function DebtsView({
                             isGold ? 'text-[#9A6F08]' : 'text-emerald-700'
                           }`}
                         >
-                          {isGold
-                            ? formatGrams(rec.amount)
-                            : formatIQD(rec.amount)}
+                          <div>
+                            {isGold
+                              ? formatGrams(isSettled ? rec.amount : alloc.remaining)
+                              : formatIQD(isSettled ? rec.amount : alloc.remaining)}
+                          </div>
+                          {alloc.hasPayment && !isSettled && (
+                            <div className="mt-0.5 text-[11px] font-medium text-[#64748B]">
+                              الأصل:{' '}
+                              {isGold
+                                ? formatGrams(rec.amount)
+                                : formatIQD(rec.amount)}{' '}
+                              • مسدد:{' '}
+                              {isGold
+                                ? formatGrams(alloc.paid)
+                                : formatIQD(alloc.paid)}
+                            </div>
+                          )}
                         </td>
                         <td
                           data-label="ملاحظات"
@@ -1013,7 +1165,10 @@ export function DebtsView({
                         <td data-label="إجراءات">
                           <div className="inline-flex items-center gap-1.5">
                             {isSettled ? (
-                              <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700">
+                              <span
+                                title="لا يمكن التعديل أو الحذف قبل حذف التسديدة من سجل التسديد"
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700"
+                              >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
                                 تم التسديد
                               </span>
@@ -1024,7 +1179,7 @@ export function DebtsView({
                                   openPaymentModal(
                                     selectedParty,
                                     rec.debt_type,
-                                    String(rec.amount),
+                                    String(alloc.remaining),
                                     rec.id
                                   )
                                 }
@@ -1034,23 +1189,25 @@ export function DebtsView({
                               </button>
                             )}
 
-                            <ActionMenu
-                              ariaLabel="خيارات الحركة"
-                              items={[
-                                {
-                                  label: 'تعديل الحركة',
-                                  icon: <Pencil className="h-3.5 w-3.5 text-[#9A6F08]" />,
-                                  onClick: () => openEditRecordModal(rec),
-                                },
-                                {
-                                  label: 'حذف',
-                                  icon: <Trash2 className="h-3.5 w-3.5" />,
-                                  variant: 'danger',
-                                  hidden: !canDelete,
-                                  onClick: () => setDeleteRecordTarget(rec),
-                                },
-                              ]}
-                            />
+                            {!isLocked && (
+                              <ActionMenu
+                                ariaLabel="خيارات الحركة"
+                                items={[
+                                  {
+                                    label: 'تعديل الحركة',
+                                    icon: <Pencil className="h-3.5 w-3.5 text-[#9A6F08]" />,
+                                    onClick: () => openEditRecordModal(rec),
+                                  },
+                                  {
+                                    label: 'حذف',
+                                    icon: <Trash2 className="h-3.5 w-3.5" />,
+                                    variant: 'danger',
+                                    hidden: !canDelete,
+                                    onClick: () => setDeleteRecordTarget(rec),
+                                  },
+                                ]}
+                              />
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1466,10 +1623,14 @@ export function DebtsView({
         >
           {detailRecordTarget && (() => {
             const isGold = detailRecordTarget.debt_type === 'gold';
-            const isSettled =
-              Boolean(detailRecordTarget.is_settled) ||
-              settledRecordIds.has(detailRecordTarget.id) ||
-              (isGold ? totals.remGold <= 0 : totals.remCash <= 0);
+            const alloc = recordAllocationMap.get(detailRecordTarget.id) || {
+              paid: 0,
+              remaining: detailRecordTarget.amount,
+              isSettled: false,
+              hasPayment: false,
+            };
+            const isSettled = alloc.isSettled;
+            const isLocked = alloc.hasPayment || alloc.isSettled;
             return (
               <div className="space-y-4 text-sm">
                 <div className="divide-y divide-[#F1ECE2] rounded-xl border border-[#E8E2D5] bg-[#FCFBF8] px-3.5">
@@ -1481,16 +1642,34 @@ export function DebtsView({
                   </div>
                   <div className="flex items-center justify-between py-2.5">
                     <span className="text-xs text-[#64748B]">
-                      {isGold ? 'الوزن المدان' : 'المبلغ المدان'}
+                      {isGold ? 'الوزن الأصلي' : 'المبلغ الأصلي'}
                     </span>
+                    <span className="font-semibold text-[#1E242B]">
+                      {isGold
+                        ? formatGrams(detailRecordTarget.amount)
+                        : formatIQD(detailRecordTarget.amount)}
+                    </span>
+                  </div>
+                  {alloc.hasPayment && (
+                    <div className="flex items-center justify-between py-2.5">
+                      <span className="text-xs text-[#64748B]">المسدد</span>
+                      <span className="font-semibold text-emerald-700">
+                        {isGold
+                          ? formatGrams(alloc.paid)
+                          : formatIQD(alloc.paid)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-xs text-[#64748B]">المتبقي</span>
                     <span
                       className={`text-base font-bold ${
                         isGold ? 'text-[#9A6F08]' : 'text-emerald-700'
                       }`}
                     >
                       {isGold
-                        ? formatGrams(detailRecordTarget.amount)
-                        : formatIQD(detailRecordTarget.amount)}
+                        ? formatGrams(alloc.remaining)
+                        : formatIQD(alloc.remaining)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between py-2.5">
@@ -1500,7 +1679,11 @@ export function DebtsView({
                         isSettled ? 'text-emerald-700' : 'text-amber-700'
                       }`}
                     >
-                      {isSettled ? 'تم التسديد' : 'غير مسدد'}
+                      {isSettled
+                        ? 'تم التسديد'
+                        : alloc.hasPayment
+                        ? 'مسدد جزئياً'
+                        : 'غير مسدد'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between py-2.5">
@@ -1523,6 +1706,12 @@ export function DebtsView({
                   </div>
                 </div>
 
+                {isLocked && (
+                  <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                    لا يمكن تعديل أو حذف هذا الدين لأنه مرتبط بتسديدة؛ احذف التسديدة أولاً من سجل التسديد لإرجاع حالته.
+                  </p>
+                )}
+
                 <div className="flex flex-wrap justify-end gap-2 pt-1">
                   {!isSettled && (
                     <button
@@ -1533,7 +1722,7 @@ export function DebtsView({
                         openPaymentModal(
                           selectedParty,
                           rec.debt_type,
-                          String(rec.amount),
+                          String(alloc.remaining),
                           rec.id
                         );
                       }}
@@ -1543,19 +1732,21 @@ export function DebtsView({
                       تسديد
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const rec = detailRecordTarget;
-                      setDetailRecordTarget(null);
-                      openEditRecordModal(rec);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#B8860B] bg-[#FBF7EB] px-4 py-2 text-xs font-bold text-[#7C5807] hover:bg-[#9A6F08] hover:text-white"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    تعديل
-                  </button>
-                  {canDelete && (
+                  {!isLocked && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rec = detailRecordTarget;
+                        setDetailRecordTarget(null);
+                        openEditRecordModal(rec);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#B8860B] bg-[#FBF7EB] px-4 py-2 text-xs font-bold text-[#7C5807] hover:bg-[#9A6F08] hover:text-white"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      تعديل
+                    </button>
+                  )}
+                  {!isLocked && canDelete && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1932,7 +2123,7 @@ export function DebtsView({
                         label: isCreditorTab ? 'تسديد دفعة' : 'استلام دفعة',
                         icon: <CheckCircle2 className="h-3.5 w-3.5" />,
                         variant: 'primary',
-                        onClick: () => openPaymentModal(party, 'cash'),
+                        onClick: () => openPaymentModal(party),
                       },
                       {
                         label: 'تعديل',
